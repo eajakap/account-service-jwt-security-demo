@@ -56,7 +56,7 @@ live under the model package.
 Preserve the base package `com.ajay.accountservice`. Docker assets belong in
 `docker`, and design documentation belongs in `docs`.
 
-Read `README.md` for setup and HTTP Client examples, and `docs\DESIGN.md` for
+Read `README.md` for setup and HTTP Client examples, and `docs/DESIGN.md` for
 architecture and Mermaid sequence diagrams.
 
 ## Development rules
@@ -196,19 +196,25 @@ docker compose -f docker\compose.yaml up --build
 docker compose -f docker\compose.yaml down
 ```
 
-## Claude agents and skills
+## Shared AI architecture
 
 Keep responsibilities separated:
 
 | Location | Responsibility |
 |---|---|
 | `CLAUDE.md` | Project-wide rules and architecture: shared constraints for all work |
-| `.claude\agents` | Who performs each job: roles, scope, permitted tools, and associated skills |
-| `.claude\skills` | Reusable procedures and standards: how to perform a task |
+| `docs/agents` | Shared role definitions: responsibilities, scope, and reporting |
+| `.claude/skills` | Reusable procedures and standards: how to perform a task |
+| `docs/AI-DEVELOPMENT-WORKFLOW.md` | Tool-neutral workflow, shared prompts, and human-review gates |
+| `.claude/agents` | Thin Claude registrations: tools, skill metadata, and shared-file references |
+| `.github/agents` | Thin Copilot registrations: tools and shared-file references |
+| `.github/copilot-instructions.md` | Copilot entry point to this file |
+| `.github/instructions` | Path-specific routing to shared rules and procedures, not separate standards |
 
 Agents apply the project-wide rules and use their associated skills for
 task-specific procedures. Keep shared rules here rather than duplicating them
-across agent and skill files.
+across agent and skill files. Both assistants must explicitly read the shared
+role and skill files. Do not maintain a second Copilot-specific skill set.
 
 | Agent | Purpose | Skill |
 |---|---|---|
@@ -216,6 +222,11 @@ across agent and skill files.
 | `code-reviewer` | Read-only correctness and security review | `secure-code-review` |
 | `test-automation-engineer` | Add and run focused tests | `spring-test-automation` |
 
-Agents live in `.claude\agents`, and each skill lives in
-`.claude\skills\<skill-name>\SKILL.md`. Use only the agent or skill relevant to
-the requested work; do not launch all agents for every task.
+Each shared role lives in `docs/agents\<agent-name>.md`, and each skill lives
+in `.claude/skills\<skill-name>\SKILL.md`. Use only the agent or skill relevant
+to the requested work; do not launch all agents for every task.
+
+Assistant-specific discovery notes are in `docs/CLAUDE-WORKFLOW.md` and
+`docs/COPILOT-WORKFLOW.md`. Copilot files remain inside `account-service`;
+automatic discovery can be limited while this is nested in the parent
+`Interviews` Git repository.

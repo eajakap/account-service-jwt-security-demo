@@ -4,6 +4,15 @@ Java 17 + Maven + Spring Boot resource-service project designed for IntelliJ and
 
 See [DESIGN.md](docs/DESIGN.md) for architecture, authentication flows, profile selection, JWT validation, and authorization decisions.
 
+## AI-assisted development
+
+See the [AI development workflow](docs/AI-DEVELOPMENT-WORKFLOW.md) for the
+tool-neutral implementation, testing, AI/human review, and delivery process.
+[Copilot workflow](docs/COPILOT-WORKFLOW.md) and
+[Claude workflow](docs/CLAUDE-WORKFLOW.md).
+Copilot configuration is stored inside `account-service\.github`. See the
+Copilot workflow for discovery limitations in the parent Git repository.
+
 ## What it demonstrates
 - JWT bearer-token authentication in the microservice
 - `accounts.read` scope enforcement with Spring Security
