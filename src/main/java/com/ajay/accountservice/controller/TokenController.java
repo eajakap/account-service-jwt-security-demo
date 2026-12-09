@@ -11,7 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/auth")
-@Profile("local")
+@Profile("local & !rsa")
 public class TokenController {
   private final TokenService tokenService;
 
