@@ -1,11 +1,11 @@
-package com.ajay.accountservice;
+package com.ajay.accountservice.utils;
 
 import java.util.Base64;
 
-final class SignedTokenTestSupport {
+public final class SignedTokenTestSupport {
   private SignedTokenTestSupport() {}
 
-  static String withInvalidSignature(String token) {
+  public static String withInvalidSignature(String token) {
     String[] parts = token.split("\\.");
     byte[] signature = Base64.getUrlDecoder().decode(parts[2]);
     signature[0] ^= 1;

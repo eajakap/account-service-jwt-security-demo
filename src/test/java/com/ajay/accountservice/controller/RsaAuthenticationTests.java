@@ -1,4 +1,4 @@
-package com.ajay.accountservice;
+package com.ajay.accountservice.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -10,7 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.util.List;
 import com.ajay.accountservice.config.RsaSecurityConfig;
-import com.ajay.accountservice.controller.TokenController;
+import com.ajay.accountservice.utils.SignedTokenTestSupport;
 import com.ajay.accountservice.service.TokenService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;

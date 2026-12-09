@@ -318,6 +318,8 @@ Other necessary production changes include HTTPS, managed signing secrets/keys a
 
 ## Verification and local usage
 
+JUnit 5 unit tests under the `controller` and `service` test packages exercise account lookup, ownership decisions, token claim construction, authentication failures, and response mapping without starting Spring. Mockito isolates collaborators; signed-token integration tests separately verify the security filter chain and cryptographic behavior.
+
 `TokenControllerTests` covers local token issuance and account access. `RsaAuthenticationTests` covers RSA login, claims, account/admin authorization, malformed login requests, and missing/invalid/expired tokens. `RsaProfileIsolationTests` checks RSA bean isolation when both profiles are active.
 
 See [README.md](../README.md) for IntelliJ profile setup, runnable HTTP Client requests, expected response codes, and Docker instructions.

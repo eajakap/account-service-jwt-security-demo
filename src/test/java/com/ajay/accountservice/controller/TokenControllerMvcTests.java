@@ -1,4 +1,4 @@
-package com.ajay.accountservice;
+package com.ajay.accountservice.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -7,7 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
-import com.ajay.accountservice.controller.TokenController;
+
+import com.ajay.accountservice.utils.SignedTokenTestSupport;
 import com.ajay.accountservice.service.TokenService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +31,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("local")
-class TokenControllerTests {
+class TokenControllerMvcTests {
   @Autowired
   private MockMvc mockMvc;
 
