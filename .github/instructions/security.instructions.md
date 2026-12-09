@@ -7,7 +7,7 @@ applyTo: "src/main/java/**/config/**/*.java,src/main/java/**/controller/*Auth*.j
 Resolve references from the `account-service` project directory.
 Read the security invariants in `CLAUDE.md`, the relevant flows in
 `docs/DESIGN.md`, and the checklist in
-`.claude/skills\secure-code-review\SKILL.md`.
+`.claude/skills/secure-code-review/SKILL.md`.
 
 For implementation tasks, use that checklist to assess the change while
 following the shared development procedure. The review skill's read-only

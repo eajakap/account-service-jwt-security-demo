@@ -5,7 +5,7 @@ applyTo: "src/main/java/**/*.java"
 # Production Java guidance
 
 Resolve references from the `account-service` project directory.
-Read `CLAUDE.md` and `.claude/skills\spring-development\SKILL.md` for the
+Read `CLAUDE.md` and `.claude/skills/spring-development/SKILL.md` for the
 shared engineering rules and development procedure.
 
 Use the existing architecture described in `docs/DESIGN.md` and inspect
