@@ -89,7 +89,7 @@ sequenceDiagram
     participant Encoder as NimbusJwtEncoder
 
     Client->>Security: POST /api/auth/token (JSON username, no bearer token)
-    Security->>MVC: Permit request; token path excluded from CSRF
+    Security->>MVC: Permit request (token path excluded from CSRF)
     alt Missing or unreadable JSON body
         MVC-->>Client: Request error (error dispatch can mask status as 401)
     else Body is readable
@@ -101,7 +101,7 @@ sequenceDiagram
             MVC-->>Client: Error dispatch can mask 400 as 401
         else Known sample user
             Service->>Service: Build sub, iss, iat, exp and scope claims
-            Note over Service: No credential authentication; default lifetime 900 seconds
+            Note over Service: No credential authentication<br/>Default lifetime 900 seconds
             Service->>Encoder: Encode claims using HS256 and shared secret
             Encoder-->>Service: Signed JWT
             Service-->>Controller: IssuedToken
@@ -126,7 +126,7 @@ sequenceDiagram
     participant Encoder as NimbusJwtEncoder
 
     Client->>Web: POST /auth/login (JSON username and password, no token)
-    Note over Web: Public login path; CSRF disabled; stateless security
+    Note over Web: Public login path<br/>CSRF disabled, stateless security
     Web->>Web: Deserialize and validate LoginRequest
     alt Missing body or missing/blank credentials
         Web-->>Client: 400 Bad Request
@@ -153,10 +153,10 @@ sequenceDiagram
             Service->>Encoder: Sign RS256 JWT with RSA private key
             Encoder-->>Service: Signed JWT
             Service-->>Controller: LoginResponse (900-second lifetime)
-            Controller-->>Client: 200 LoginResponse; Cache-Control: no-store
+            Controller-->>Client: 200 LoginResponse (Cache-Control: no-store)
         end
     end
-    Note over Client,Web: No login session is established; subsequent requests need the JWT
+    Note over Client,Web: No login session is established<br/>Subsequent requests need the JWT
 ```
 
 `LoginRequest` and `LoginResponse` are records in the `model` package. `@Valid` and `@NotBlank` reject missing or blank credentials. Authentication failures return a generic **401** rather than revealing whether the username exists. Successful login responses use `Cache-Control: no-store`.
@@ -247,7 +247,7 @@ sequenceDiagram
             Note over Converter: Both: scope to SCOPE_accounts.read<br/>RSA also: authorities to USER / ADMIN
             Converter-->>Provider: JwtAuthenticationToken
             Provider-->>Filter: Authenticated token
-            Filter->>Security: Set SecurityContext; authorize request
+            Filter->>Security: Set SecurityContext and authorize request
             alt Missing SCOPE_accounts.read
                 Security-->>Client: 403 Forbidden
             else Account scope present
