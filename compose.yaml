@@ -1,0 +1,7 @@
+services:
+  account-service:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      JWT_SECRET: "01234567890123456789012345678901"

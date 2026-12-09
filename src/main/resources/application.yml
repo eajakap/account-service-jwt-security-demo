@@ -1,0 +1,11 @@
+server:
+  port: 8080
+security:
+  jwt:
+    # Local demo key only. Override JWT_SECRET for Docker or other environments.
+    secret: ${JWT_SECRET:01234567890123456789012345678901}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
