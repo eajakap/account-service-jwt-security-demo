@@ -1,0 +1,4 @@
+security:
+  jwt:
+    issuer: account-service-local
+    token-ttl-seconds: 900
