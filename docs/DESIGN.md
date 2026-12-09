@@ -37,6 +37,36 @@ HTTP Client
 
 `application.yml` loads in all modes. `application-local.yml` loads whenever `local` is active, including alongside `rsa`, but its issuer/lifetime settings are used only by the HMAC token service. There is currently no `application-rsa.yml`: RSA issuer and lifetime are defined in Java. Profile activation does not require a matching YAML file.
 
+### Startup and profile selection
+
+```mermaid
+sequenceDiagram
+    participant IDE as IntelliJ / Docker
+    participant Boot as Spring Boot
+    participant Config as Security configuration
+    participant Keys as Signing / verification keys
+
+    IDE->>Boot: Start with active profiles
+    Boot->>Boot: Load application.yml and active profile YAML
+    alt rsa is active (including local,rsa)
+        Boot->>Config: Activate RsaSecurityConfig and RSA controllers/services
+        Note over Boot,Config: HMAC configuration and local token issuance disabled
+        Config->>Keys: Generate 2048-bit RSA key pair
+        Keys-->>Config: Private key for signing, public key for verification
+        Config->>Config: Register BCrypt users and AuthenticationManager
+        Config->>Config: Configure stateless JWT filter chain and authority converter
+    else local is active without rsa
+        Boot->>Config: Activate SecurityConfig and local token controller/service
+        Config->>Keys: Read shared secret (JWT_SECRET override supported)
+        Keys-->>Config: Same HMAC key for signing and verification
+        Config->>Config: Configure JWT filter chain and default scope converter
+    else Neither local nor rsa is active
+        Boot->>Config: Activate HMAC validation only
+        Note over Boot,Config: No token-issuing controller is registered
+    end
+    Boot-->>IDE: Application ready on port 8080
+```
+
 ## Local HMAC flow
 
 1. The client posts a JSON username to `/api/auth/token`.
@@ -49,18 +79,84 @@ The secret defaults to a demo value in `application.yml` and can be overridden w
 
 This endpoint intentionally allows impersonation of the sample users for local testing. It must not be enabled in production.
 
+```mermaid
+sequenceDiagram
+    participant Client as HTTP Client
+    participant Security as Spring Security
+    participant MVC as Spring MVC
+    participant Controller as TokenController
+    participant Service as TokenService
+    participant Encoder as NimbusJwtEncoder
+
+    Client->>Security: POST /api/auth/token (JSON username, no bearer token)
+    Security->>MVC: Permit request; token path excluded from CSRF
+    alt Missing or unreadable JSON body
+        MVC-->>Client: Request error (error dispatch can mask status as 401)
+    else Body is readable
+        MVC->>Controller: createToken(request)
+        Controller->>Service: createToken(username)
+        alt Username is not ajay or john
+            Service-->>Controller: IllegalArgumentException
+            Controller-->>MVC: 400 response status exception
+            MVC-->>Client: Error dispatch can mask 400 as 401
+        else Known sample user
+            Service->>Service: Build sub, iss, iat, exp and scope claims
+            Note over Service: No credential authentication; default lifetime 900 seconds
+            Service->>Encoder: Encode claims using HS256 and shared secret
+            Encoder-->>Service: Signed JWT
+            Service-->>Controller: IssuedToken
+            Controller-->>Client: 200 (accessToken, tokenType=Bearer, expiresIn)
+        end
+    end
+    Note over Client: Send returned token on subsequent protected requests
+```
+
 ## RSA username/password flow
 
-```text
-POST /auth/login
-  --> RsaAuthController: validate LoginRequest
-  --> RsaTokenService
-        --> AuthenticationManager (ProviderManager)
-              --> DaoAuthenticationProvider
-                    --> InMemoryUserDetailsManager: find user
-                    --> BCryptPasswordEncoder: verify password
-        --> NimbusJwtEncoder: sign RS256 token with RSA private key
-  <-- LoginResponse: accessToken, tokenType, expiresIn
+```mermaid
+sequenceDiagram
+    participant Client as HTTP Client
+    participant Web as Security / Spring MVC
+    participant Controller as RsaAuthController
+    participant Service as RsaTokenService
+    participant Manager as ProviderManager
+    participant Provider as DaoAuthenticationProvider
+    participant Users as InMemoryUserDetailsManager
+    participant BCrypt as BCryptPasswordEncoder
+    participant Encoder as NimbusJwtEncoder
+
+    Client->>Web: POST /auth/login (JSON username and password, no token)
+    Note over Web: Public login path; CSRF disabled; stateless security
+    Web->>Web: Deserialize and validate LoginRequest
+    alt Missing body or missing/blank credentials
+        Web-->>Client: 400 Bad Request
+    else Valid request shape
+        Web->>Controller: login(request)
+        Controller->>Service: login(username, password)
+        Service->>Manager: authenticate(unauthenticated username/password token)
+        Manager->>Provider: authenticate(credentials)
+        Provider->>Users: loadUserByUsername(username)
+        Users-->>Provider: User details or user-not-found error
+        opt User exists
+            Provider->>BCrypt: matches(submitted password, stored hash)
+            BCrypt-->>Provider: Match result
+        end
+        alt User unknown or password incorrect
+            Provider-->>Manager: AuthenticationException
+            Manager-->>Service: AuthenticationException
+            Service-->>Controller: AuthenticationException
+            Controller-->>Client: 401 Invalid username or password
+        else Credentials accepted
+            Provider-->>Manager: Authenticated user and authorities
+            Manager-->>Service: Authentication
+            Service->>Service: Build issuer, subject, timestamps, scope and authorities
+            Service->>Encoder: Sign RS256 JWT with RSA private key
+            Encoder-->>Service: Signed JWT
+            Service-->>Controller: LoginResponse (900-second lifetime)
+            Controller-->>Client: 200 LoginResponse; Cache-Control: no-store
+        end
+    end
+    Note over Client,Web: No login session is established; subsequent requests need the JWT
 ```
 
 `LoginRequest` and `LoginResponse` are records in the `model` package. `@Valid` and `@NotBlank` reject missing or blank credentials. Authentication failures return a generic **401** rather than revealing whether the username exists. Successful login responses use `Cache-Control: no-store`.
@@ -72,7 +168,7 @@ The demo users are created in `RsaSecurityConfig.userDetailsService`:
 | `ajay` | `USER` | `10001`, `10002` |
 | `admin` | `USER`, `ADMIN` | None |
 
-Passwords are checked against BCrypt hashes in memory; the fixed demo credentials are documented in [README.md](README.md). There is no RSA login for `john`.
+Passwords are checked against BCrypt hashes in memory; the fixed demo credentials are documented in [README.md](../README.md). There is no RSA login for `john`.
 
 At startup, `rsaKeyPair` generates a 2048-bit RSA key pair. `NimbusJwtEncoder` signs with the private key; `NimbusJwtDecoder` verifies with the public key and validates timestamps and issuer `account-service-rsa`. There is no audience validation.
 
@@ -120,6 +216,88 @@ Account authorization has two layers: the filter chain requires `SCOPE_accounts.
 
 Missing, invalid, or expired bearer tokens on protected endpoints produce **401**. A valid token with insufficient authority produces **403**; Spring may describe this as `insufficient_scope`, including when the missing authority is `ADMIN`.
 
+### Protected account request (both modes)
+
+```mermaid
+sequenceDiagram
+    participant Client as HTTP Client
+    participant Filter as BearerTokenAuthenticationFilter
+    participant Provider as JwtAuthenticationProvider
+    participant Decoder as NimbusJwtDecoder
+    participant Converter as JWT authority converter
+    participant Security as Endpoint authorization
+    participant Controller as AccountController
+    participant Service as AccountService
+
+    Client->>Filter: GET /api/accounts/{accountId}
+    alt No bearer token
+        Filter->>Security: Continue without JWT authentication
+        Security-->>Client: 401 Unauthorized
+    else Bearer token provided
+        Filter->>Provider: Authenticate bearer token
+        Provider->>Decoder: Decode and validate JWT
+        Note over Decoder: HMAC: shared key + timestamps<br/>RSA: public key + timestamps + expected issuer<br/>Neither mode validates audience
+        alt Malformed token, wrong signature, expired token or other validation failure
+            Decoder-->>Provider: JWT validation failure
+            Provider-->>Filter: Authentication failure
+            Filter-->>Client: 401 Unauthorized
+        else JWT valid
+            Decoder-->>Provider: Validated Jwt
+            Provider->>Converter: Convert claims to authorities
+            Note over Converter: Both: scope to SCOPE_accounts.read<br/>RSA also: authorities to USER / ADMIN
+            Converter-->>Provider: JwtAuthenticationToken
+            Provider-->>Filter: Authenticated token
+            Filter->>Security: Set SecurityContext; authorize request
+            alt Missing SCOPE_accounts.read
+                Security-->>Client: 403 Forbidden
+            else Account scope present
+                Security->>Controller: getAccount(accountId, authenticated Jwt)
+                Controller->>Service: getAccount(accountId)
+                Service-->>Controller: Optional account from in-memory map
+                Controller->>Controller: Compare Jwt.sub with account.customerId
+                alt Account exists and subject owns account
+                    Controller-->>Client: 200 Account JSON
+                else Account missing or subject is not owner
+                    Controller-->>Client: 403 Forbidden
+                end
+            end
+        end
+    end
+    Note over Security,Controller: ADMIN does not bypass scope or account ownership checks
+```
+
+### Public and admin requests (RSA mode)
+
+```mermaid
+sequenceDiagram
+    participant Client as HTTP Client
+    participant JWT as JWT authentication filters
+    participant Security as Endpoint authorization
+    participant Controller as RsaDemoController / Health actuator
+
+    Client->>JWT: GET /api/public or /actuator/health (no token)
+    JWT->>Security: Continue anonymously
+    Security->>Controller: Public path permitted
+    Controller-->>Client: 200 Public message or health JSON
+
+    Client->>JWT: GET /api/admin
+    alt Invalid bearer token
+        JWT-->>Client: 401 Unauthorized
+    else No token
+        JWT->>Security: Continue without JWT authentication
+        Security-->>Client: 401 Unauthorized
+    else Valid token
+        JWT->>Security: Authentication with converted authorities
+        alt ADMIN authority absent (for example ajay)
+            Security-->>Client: 403 insufficient_scope
+        else ADMIN authority present
+            Security->>Controller: adminEndpoint()
+            Controller-->>Client: 200 Admin message
+        end
+    end
+    Note over Client,JWT: Public means no token required, not invalid tokens ignored.<br/>An invalid bearer token on a public path can still cause 401.
+```
+
 ## Sessions, CSRF, and errors
 
 RSA mode uses `SessionCreationPolicy.STATELESS`: Spring Security does not create or use an HTTP session to retain authentication. Every protected request must carry a bearer token. This does not prohibit unrelated application code from creating a session.
@@ -142,4 +320,4 @@ Other necessary production changes include HTTPS, managed signing secrets/keys a
 
 `TokenControllerTests` covers local token issuance and account access. `RsaAuthenticationTests` covers RSA login, claims, account/admin authorization, malformed login requests, and missing/invalid/expired tokens. `RsaProfileIsolationTests` checks RSA bean isolation when both profiles are active.
 
-See [README.md](README.md) for IntelliJ profile setup, runnable HTTP Client requests, expected response codes, and Docker instructions.
+See [README.md](../README.md) for IntelliJ profile setup, runnable HTTP Client requests, expected response codes, and Docker instructions.

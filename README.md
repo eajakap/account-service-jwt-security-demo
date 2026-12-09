@@ -2,7 +2,7 @@
 
 Java 17 + Maven + Spring Boot resource-service project designed for IntelliJ and Docker testing.
 
-See [DESIGN.md](DESIGN.md) for architecture, authentication flows, profile selection, JWT validation, and authorization decisions.
+See [DESIGN.md](docs/DESIGN.md) for architecture, authentication flows, profile selection, JWT validation, and authorization decisions.
 
 ## What it demonstrates
 - JWT bearer-token authentication in the microservice
@@ -194,7 +194,7 @@ In both modes, send token/login bodies as `Content-Type: application/json`, then
 ## Docker
 From the project root:
 
-    docker compose up --build
+    docker compose -f docker\compose.yaml up --build
 
 Docker Compose enables the `local` profile. Once started, use the same HTTP Client requests above.
 
@@ -204,7 +204,9 @@ Health check:
 
 Stop:
 
-    docker compose down
+    docker compose -f docker\compose.yaml down
+
+Docker assets are in `docker`: `Dockerfile`, `compose.yaml`, and the Dockerfile-specific `Dockerfile.dockerignore`. The build context remains the project root so Maven can access `pom.xml` and `src`.
 
 ## Security note
 The included HMAC JWT secret is ONLY for a local interview/demo environment. The token-issuing endpoint is available only with the `local` Spring profile and must not be enabled in production. The account API is secured and requires a JWT with `scope: accounts.read`. A production/CIAM version should replace the local shared-secret decoder with trusted issuer/JWKS configuration and appropriate audience validation.
