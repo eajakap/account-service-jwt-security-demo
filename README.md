@@ -100,6 +100,54 @@ Preserved `JSESSIONID` cookies do not replace the required bearer token. Do not 
 
 If running on a newer JDK produces the Tomcat native-access warning, prefer the project's JDK 17. On JDKs that support it, `--enable-native-access=ALL-UNNAMED` can be added under the run configuration's **VM options**; it is unrelated to JWT authentication.
 
+## RSA JWT demo (separate configuration)
+
+To try username/password authentication instead of the local HMAC token endpoint, set IntelliJ's **Active profiles** to `rsa` (or `SPRING_PROFILES_ACTIVE=rsa`), then restart. `RsaSecurityConfig` replaces `SecurityConfig`; the existing `local` flow is unchanged when `rsa` is inactive. If both profiles are active, RSA takes precedence and `/api/auth/token` is disabled.
+
+This demo uses BCrypt-backed in-memory users: `ajay` / `password123` with `USER` authority, and `admin` / `admin123` with `USER` and `ADMIN` authorities. These are demo credentials, not production accounts.
+
+Paste these requests into IntelliJ's HTTP Client and run them individually in order:
+
+```http
+@baseUrl = http://localhost:8080
+
+### Public endpoint: 200 without a token
+GET {{baseUrl}}/api/public
+
+### Login: 200 with a 15-minute RS256 token
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "username": "ajay",
+  "password": "password123"
+}
+
+> {%
+    client.test("Login succeeded", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(!!response.body.accessToken, "Expected accessToken");
+    });
+    if (response.status === 200 && response.body.accessToken) {
+        client.global.set("rsaAccessToken", response.body.accessToken);
+    }
+%}
+
+### Owned account: 200 after ajay login
+GET {{baseUrl}}/api/accounts/10001
+Authorization: Bearer {{rsaAccessToken}}
+
+### Admin endpoint: 403 for ajay, 200 after admin login
+GET {{baseUrl}}/api/admin
+Authorization: Bearer {{rsaAccessToken}}
+```
+
+Change the login body to `{"username":"admin","password":"admin123"}` and run it again to test the admin endpoint. Admin authority does not bypass account ownership: `admin` owns none of the sample accounts. Login returns `accessToken`, `tokenType`, and `expiresIn`, just like the HMAC demo. Invalid credentials return **401**; missing/blank fields or a missing JSON body return **400**.
+
+RSA mode is stateless and uses a generated 2048-bit RSA key pair. Restarting generates new keys and invalidates previously issued RSA tokens; HMAC tokens cannot be used in RSA mode. Tokens contain `accounts.read` and the authenticated user's authorities; scope and ownership checks still apply to account requests.
+
+This profile is for local demonstration only: its credentials are fixed and keys are ephemeral. Production requires secure user provisioning, managed/persistent signing keys and rotation, HTTPS, and appropriate issuer/audience validation. The default Docker Compose configuration still uses `local`, not `rsa`.
+
 ## Docker
 From the project root:
 
