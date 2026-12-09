@@ -2,6 +2,7 @@ package com.ajay.accountservice.service;
 
 import java.time.Instant;
 import com.ajay.accountservice.config.RsaSecurityConfig;
+import com.ajay.accountservice.model.LoginResponse;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -25,7 +26,7 @@ public class RsaTokenService {
     this.jwtEncoder = jwtEncoder;
   }
 
-  public IssuedToken login(String username, String password) {
+  public LoginResponse login(String username, String password) {
     var authentication = authenticationManager.authenticate(
         UsernamePasswordAuthenticationToken.unauthenticated(username, password));
     Instant now = Instant.now();
@@ -40,8 +41,6 @@ public class RsaTokenService {
         .build();
     var header = JwsHeader.with(SignatureAlgorithm.RS256).build();
     String token = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
-    return new IssuedToken(token, "Bearer", TOKEN_TTL_SECONDS);
+    return new LoginResponse(token, "Bearer", TOKEN_TTL_SECONDS);
   }
-
-  public record IssuedToken(String accessToken, String tokenType, long expiresIn) {}
 }
