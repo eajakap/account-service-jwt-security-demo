@@ -208,12 +208,13 @@ class RsaAuthenticationTests {
   }
 }
 
-@SpringBootTest
+@SpringBootTest(properties = "security.jwt.secret=synthetic-combined-test-key-0123456789")
 @AutoConfigureMockMvc
 @ActiveProfiles({"local", "rsa"})
 class RsaProfileIsolationTests {
   @Autowired private ApplicationContext context;
   @Autowired private MockMvc mockMvc;
+  @Autowired private JwtEncoder jwtEncoder;
 
   @Test
   void rsaTakesPrecedenceOverLocalTokenIssuance() {
@@ -231,6 +232,53 @@ class RsaProfileIsolationTests {
     mockMvc.perform(get("/api/public")).andExpect(status().isOk());
     mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
             .content("{\"username\":\"ajay\",\"password\":\"password123\"}"))
+        .andExpect(status().isOk());
+  }
+
+  @Test
+  void combinedProfilesUseOnlyRsaForSignedBearerAuthentication() throws Exception {
+    Instant now = Instant.now();
+    var claims = JwtClaimsSet.builder().issuer(RsaSecurityConfig.ISSUER).subject("ajay")
+        .issuedAt(now).expiresAt(now.plusSeconds(900)).claim("scope", "accounts.read")
+        .claim("authorities", List.of("ADMIN")).build();
+    String rsa = jwtEncoder.encode(JwtEncoderParameters.from(
+        JwsHeader.with(SignatureAlgorithm.RS256).build(), claims)).getTokenValue();
+    String hmac = SignedTokenTestSupport.hmacToken("synthetic-combined-test-key-0123456789", claims);
+
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + rsa))
+        .andExpect(status().isOk());
+    mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + rsa))
+        .andExpect(status().isOk());
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + hmac))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + hmac))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(post("/api/auth/token").header("Authorization", "Bearer " + rsa)
+            .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"ajay\"}"))
+        .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void combinedProfilesEnforceRsaTokenValidityAndAuthorities() throws Exception {
+    Instant now = Instant.now();
+    var validClaims = JwtClaimsSet.builder().issuer(RsaSecurityConfig.ISSUER).subject("ajay")
+        .issuedAt(now).expiresAt(now.plusSeconds(900)).claim("scope", "accounts.read")
+        .claim("authorities", List.of("USER")).build();
+    var expiredClaims = JwtClaimsSet.builder().issuer(RsaSecurityConfig.ISSUER).subject("ajay")
+        .issuedAt(now.minusSeconds(600)).expiresAt(now.minusSeconds(300))
+        .claim("scope", "accounts.read").build();
+    var header = JwsHeader.with(SignatureAlgorithm.RS256).build();
+    String valid = jwtEncoder.encode(JwtEncoderParameters.from(header, validClaims)).getTokenValue();
+    String expired = jwtEncoder.encode(JwtEncoderParameters.from(header, expiredClaims)).getTokenValue();
+
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + expired))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/accounts/10001")
+            .header("Authorization", "Bearer " + SignedTokenTestSupport.withInvalidSignature(valid)))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + valid))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + valid))
         .andExpect(status().isOk());
   }
 }

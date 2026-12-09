@@ -5,7 +5,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Instant;
+import java.util.List;
 import com.ajay.accountservice.service.TokenService;
+import com.ajay.accountservice.utils.SignedTokenTestSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -13,11 +16,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest
+@SpringBootTest(properties = "security.jwt.secret=synthetic-default-test-key-0123456789")
 @AutoConfigureMockMvc
 class AccountServiceApplicationTests {
+  private static final String TEST_KEY = "synthetic-default-test-key-0123456789";
   @Autowired private ApplicationContext context;
   @Autowired private MockMvc mockMvc;
 
@@ -31,5 +36,48 @@ class AccountServiceApplicationTests {
     mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
     mockMvc.perform(get("/api/accounts/10001")).andExpect(status().isUnauthorized());
     mockMvc.perform(post("/api/auth/token")).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void defaultProfileAuthenticatesSignedTokensAndEnforcesScopeAndOwnership() throws Exception {
+    String scoped = token(claims().claim("scope", "other accounts.read").build());
+    String scp = token(claims().claim("scp", List.of("accounts.read")).build());
+    String authoritiesOnly = token(claims().claim("authorities", List.of("SCOPE_accounts.read", "ADMIN")).build());
+
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + scoped))
+        .andExpect(status().isOk());
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + scp))
+        .andExpect(status().isOk());
+    mockMvc.perform(get("/api/accounts/20001").header("Authorization", "Bearer " + scoped))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + authoritiesOnly))
+        .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void defaultProfileRejectsInvalidSignedTokensAndInvalidBearerOnPublicHealth() throws Exception {
+    Instant now = Instant.now();
+    String valid = token(claims().claim("scope", "accounts.read").build());
+    String expired = token(JwtClaimsSet.builder().subject("ajay").issuedAt(now.minusSeconds(600))
+        .expiresAt(now.minusSeconds(300)).claim("scope", "accounts.read").build());
+
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer malformed"))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + expired))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/accounts/10001")
+            .header("Authorization", "Bearer " + SignedTokenTestSupport.withInvalidSignature(valid)))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/actuator/health").header("Authorization", "Bearer malformed"))
+        .andExpect(status().isUnauthorized());
+  }
+
+  private JwtClaimsSet.Builder claims() {
+    Instant now = Instant.now();
+    return JwtClaimsSet.builder().subject("ajay").issuedAt(now).expiresAt(now.plusSeconds(900));
+  }
+
+  private String token(JwtClaimsSet claims) {
+    return SignedTokenTestSupport.hmacToken(TEST_KEY, claims);
   }
 }
