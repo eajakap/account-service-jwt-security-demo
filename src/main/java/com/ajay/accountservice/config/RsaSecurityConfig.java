@@ -12,6 +12,8 @@ import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.convert.converter.Converter;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -22,6 +24,7 @@ import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
@@ -38,7 +41,25 @@ public class RsaSecurityConfig {
   public static final String ISSUER = "account-service-rsa";
 
   @Bean
-  SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+  SecurityFilterChain securityFilterChain(
+      HttpSecurity http,
+      Converter<Jwt, AbstractAuthenticationToken> jwtAuthenticationConverter) throws Exception {
+    http.csrf(csrf -> csrf.disable())
+        .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .authorizeHttpRequests(auth -> auth
+            .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+            .requestMatchers("/auth/login", "/api/public", "/actuator/health").permitAll()
+            .requestMatchers("/api/auth/token").denyAll()
+            .requestMatchers("/api/admin").hasAuthority("ADMIN")
+            .requestMatchers("/api/accounts/**").hasAuthority("SCOPE_accounts.read")
+            .anyRequest().authenticated())
+        .oauth2ResourceServer(oauth2 -> oauth2
+            .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter)));
+    return http.build();
+  }
+
+  @Bean
+  Converter<Jwt, AbstractAuthenticationToken> jwtAuthenticationConverter() {
     var scopes = new JwtGrantedAuthoritiesConverter();
     var roles = new JwtGrantedAuthoritiesConverter();
     roles.setAuthoritiesClaimName("authorities");
@@ -50,18 +71,7 @@ public class RsaSecurityConfig {
       return authorities;
     });
 
-    http.csrf(csrf -> csrf.disable())
-        .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-        .authorizeHttpRequests(auth -> auth
-            .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-            .requestMatchers("/auth/login", "/api/public", "/actuator/health").permitAll()
-            .requestMatchers("/api/auth/token").denyAll()
-            .requestMatchers("/api/admin").hasAuthority("ADMIN")
-            .requestMatchers("/api/accounts/**").hasAuthority("SCOPE_accounts.read")
-            .anyRequest().authenticated())
-        .oauth2ResourceServer(oauth2 -> oauth2
-            .jwt(jwt -> jwt.jwtAuthenticationConverter(converter)));
-    return http.build();
+    return converter;
   }
 
   @Bean

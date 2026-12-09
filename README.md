@@ -148,6 +148,47 @@ RSA mode is stateless and uses a generated 2048-bit RSA key pair. Restarting gen
 
 This profile is for local demonstration only: its credentials are fixed and keys are ephemeral. Production requires secure user provisioning, managed/persistent signing keys and rotation, HTTPS, and appropriate issuer/audience validation. The default Docker Compose configuration still uses `local`, not `rsa`.
 
+## APIs to test by profile
+
+Set **Run > Edit Configurations > Active profiles** in IntelliJ and restart when switching modes.
+
+| Active profiles | JWT mode | Token endpoint |
+|---|---|---|
+| `local` | HMAC / HS256 | `POST /api/auth/token` |
+| `rsa` | RSA / RS256 | `POST /auth/login` |
+| `local,rsa` | RSA takes precedence | `POST /auth/login` |
+
+With both profiles active, `application-local.yml` still loads, but the HMAC security configuration and local token controller/service are disabled. The two authentication modes do not run together.
+
+### Local profile: HMAC JWT
+
+| API | Request/authentication | Expected result |
+|---|---|---|
+| `GET /actuator/health` | No token | 200 |
+| `POST /api/auth/token` | JSON: `{"username":"ajay"}`; no token | 200 + token |
+| `GET /api/accounts/10001` | Bearer token for `ajay` | 200 |
+| `GET /api/accounts/10002` | Bearer token for `ajay` | 200 |
+| `GET /api/accounts/20001` | Bearer token for `ajay` | 403 |
+
+Generate a token with `{"username":"john"}` to access account `20001`; that token cannot access `10001` or `10002`. The RSA login, public, and admin endpoints are not enabled in this mode.
+
+### RSA or local,rsa profiles: RSA JWT
+
+| API | Request/authentication | Expected result |
+|---|---|---|
+| `GET /actuator/health` | No token | 200 |
+| `GET /api/public` | No token | 200 |
+| `POST /auth/login` | JSON: `{"username":"ajay","password":"password123"}`; no token | 200 + token |
+| `GET /api/accounts/10001` | Bearer token for `ajay` | 200 |
+| `GET /api/accounts/10002` | Bearer token for `ajay` | 200 |
+| `GET /api/accounts/20001` | Bearer token for `ajay` | 403 |
+| `GET /api/admin` | Bearer token for `ajay` | 403 |
+| `GET /api/admin` | Login with `{"username":"admin","password":"admin123"}`, then use its bearer token | 200 |
+
+The RSA demo does not provision `john`. The `admin` user can access `/api/admin` but owns none of the sample accounts. The HMAC token endpoint is disabled in this mode.
+
+In both modes, send token/login bodies as `Content-Type: application/json`, then use the returned `accessToken` in the `Authorization` header with the `Bearer` scheme for protected requests. Missing, invalid, or expired tokens return **401** on account endpoints; a valid token without account scope or ownership returns **403**. Tokens from one mode cannot be used in the other, and restarting RSA mode invalidates previously issued RSA tokens.
+
 ## Docker
 From the project root:
 

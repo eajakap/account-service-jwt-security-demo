@@ -14,7 +14,7 @@ public class RsaDemoController {
   }
 
   @GetMapping("/api/admin")
-  public Map<String, String> adminEndpoint() {
+  public Map<String, String>adminEndpoint() {
     return Map.of("message", "This endpoint requires ADMIN authority");
   }
 }
