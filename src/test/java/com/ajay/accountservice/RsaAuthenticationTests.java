@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.List;
 import com.ajay.accountservice.config.RsaSecurityConfig;
 import com.ajay.accountservice.controller.TokenController;
 import com.ajay.accountservice.service.TokenService;
@@ -17,9 +18,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
@@ -35,6 +40,7 @@ class RsaAuthenticationTests {
   @Autowired private ObjectMapper objectMapper;
   @Autowired private JwtDecoder jwtDecoder;
   @Autowired private JwtEncoder jwtEncoder;
+  @Autowired private Converter<Jwt, AbstractAuthenticationToken> jwtAuthenticationConverter;
 
   @Test
   void publicEndpointDoesNotRequireAuthentication() throws Exception {
@@ -49,12 +55,15 @@ class RsaAuthenticationTests {
     var jwt = jwtDecoder.decode(token);
     assertThat(jwt.getHeaders().get("alg")).isEqualTo("RS256");
     assertThat(jwt.getSubject()).isEqualTo("ajay");
+    assertThat(jwt.getClaimAsString("iss")).isEqualTo(RsaSecurityConfig.ISSUER);
     assertThat(jwt.getClaimAsString("scope")).isEqualTo("accounts.read");
     assertThat(jwt.getClaimAsStringList("authorities")).containsExactly("USER");
     assertThat(jwt.getExpiresAt()).isEqualTo(jwt.getIssuedAt().plusSeconds(900));
     mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + token))
         .andExpect(status().isOk());
     mockMvc.perform(get("/api/accounts/20001").header("Authorization", "Bearer " + token))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/accounts/does-not-exist").header("Authorization", "Bearer " + token))
         .andExpect(status().isForbidden());
     mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + token))
         .andExpect(status().isForbidden());
@@ -81,6 +90,12 @@ class RsaAuthenticationTests {
         .andExpect(status().isBadRequest());
     mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON))
         .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"username\":\" \",\"password\":\" \"}"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"username\":\"unknown\",\"password\":\"wrong\"}"))
+        .andExpect(status().isUnauthorized());
   }
 
   @Test
@@ -109,6 +124,76 @@ class RsaAuthenticationTests {
         .andExpect(status().isForbidden());
   }
 
+  @Test
+  void rejectsWrongSignatureAndIssuerEvenForOtherwiseValidTokens() throws Exception {
+    String validToken = rsaToken(RsaSecurityConfig.ISSUER, "accounts.read", List.of("USER"));
+    mockMvc.perform(get("/api/accounts/10001")
+            .header("Authorization", "Bearer " + SignedTokenTestSupport.withInvalidSignature(validToken)))
+        .andExpect(status().isUnauthorized());
+    String wrongIssuer = rsaToken("another-issuer", "accounts.read", List.of("USER"));
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + wrongIssuer))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void invalidBearerTokenIsRejectedEvenOnPublicEndpoint() throws Exception {
+    mockMvc.perform(get("/api/public").header("Authorization", "Bearer malformed"))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void mapsArrayAuthoritiesAlongsideScope() throws Exception {
+    assertAuthorityMapping(List.of("USER", "ADMIN"));
+  }
+
+  @Test
+  void mapsSpaceDelimitedAuthoritiesAlongsideScope() throws Exception {
+    assertAuthorityMapping("USER ADMIN");
+  }
+
+  @Test
+  void adminWithoutAccountScopeCannotAccessOwnedAccount() throws Exception {
+    String token = rsaToken(RsaSecurityConfig.ISSUER, null, List.of("ADMIN"));
+    mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk());
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + token))
+        .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void accountScopeWithoutAdminDoesNotGrantAdminAccess() throws Exception {
+    String token = rsaToken(RsaSecurityConfig.ISSUER, "accounts.read", List.of("USER"));
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk());
+    mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + token))
+        .andExpect(status().isForbidden());
+  }
+
+  private void assertAuthorityMapping(Object authorities) throws Exception {
+    String token = rsaToken(RsaSecurityConfig.ISSUER, "accounts.read", authorities);
+    var authentication = jwtAuthenticationConverter.convert(jwtDecoder.decode(token));
+    assertThat(authentication.getAuthorities()).extracting(GrantedAuthority::getAuthority)
+        .containsExactlyInAnyOrder("SCOPE_accounts.read", "USER", "ADMIN");
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk());
+    mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk());
+  }
+
+  private String rsaToken(String issuer, String scope, Object authorities) {
+    Instant now = Instant.now();
+    var claims = JwtClaimsSet.builder().issuer(issuer).subject("ajay")
+        .issuedAt(now).expiresAt(now.plusSeconds(900));
+    if (scope != null) {
+      claims.claim("scope", scope);
+    }
+    if (authorities != null) {
+      claims.claim("authorities", authorities);
+    }
+    return jwtEncoder.encode(JwtEncoderParameters.from(
+        JwsHeader.with(SignatureAlgorithm.RS256).build(), claims.build())).getTokenValue();
+  }
+
   private String login(String username, String password) throws Exception {
     String body = objectMapper.writeValueAsString(
         java.util.Map.of("username", username, "password", password));
@@ -124,9 +209,11 @@ class RsaAuthenticationTests {
 }
 
 @SpringBootTest
+@AutoConfigureMockMvc
 @ActiveProfiles({"local", "rsa"})
 class RsaProfileIsolationTests {
   @Autowired private ApplicationContext context;
+  @Autowired private MockMvc mockMvc;
 
   @Test
   void rsaTakesPrecedenceOverLocalTokenIssuance() {
@@ -134,5 +221,16 @@ class RsaProfileIsolationTests {
     assertThat(context.getBeansOfType(JwtDecoder.class)).hasSize(1);
     assertThat(context.getBeansOfType(TokenController.class)).isEmpty();
     assertThat(context.getBeansOfType(TokenService.class)).isEmpty();
+  }
+
+  @Test
+  void localTokenEndpointCannotIssueTokensWhenRsaIsActive() throws Exception {
+    mockMvc.perform(post("/api/auth/token").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"username\":\"ajay\"}"))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/public")).andExpect(status().isOk());
+    mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"username\":\"ajay\",\"password\":\"password123\"}"))
+        .andExpect(status().isOk());
   }
 }
