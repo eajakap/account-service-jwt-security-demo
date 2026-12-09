@@ -2,6 +2,8 @@
 
 Java 17 + Maven + Spring Boot resource-service project designed for IntelliJ and Docker testing.
 
+See [DESIGN.md](DESIGN.md) for architecture, authentication flows, profile selection, JWT validation, and authorization decisions.
+
 ## What it demonstrates
 - JWT bearer-token authentication in the microservice
 - `accounts.read` scope enforcement with Spring Security
