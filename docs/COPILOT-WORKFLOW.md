@@ -53,6 +53,49 @@ The nested-repository discovery limitation below also applies to these files.
 
 ## Discovery and use
 
+### Verified configuration versus runtime discovery
+
+Checked against GitHub's custom-agent reference on December 9, 2026:
+
+| Agent | Configured tools | Status |
+|---|---|---|
+| `spring-developer` | `read`, `search`, `edit`, `execute` | Documented Copilot tool aliases |
+| `test-automation-engineer` | `read`, `search`, `edit`, `execute` | Documented Copilot tool aliases |
+| `code-reviewer` | `read`, `search`, `execute` | Documented Copilot tool aliases, without edit tools |
+
+These are supported aliases, not assumptions about a particular IDE's internal
+tool names. GitHub documents that unrecognized tool names are ignored, so
+verify the effective tools in the installed client's agent UI/session.
+Shell execution remains capable of writes even for the reviewer.
+
+The `.agent.md` registrations contain the required `description` and supported
+`name` and `tools` fields. GitHub currently labels JetBrains custom-agent support
+as public preview. Valid file syntax does not establish successful discovery.
+
+`git rev-parse --show-toplevel` currently resolves to
+`E:\AjayKapoorDesktop\TRAINING\Interviews`, not `account-service`.
+GitHub documents repository agent registration at the repository's
+`.github/agents` directory. Consequently, this project's nested registrations
+must not be claimed as registered repository-level cloud agents. Their
+discovery in the local IntelliJ client has not been demonstrated by this
+configuration check.
+
+### Local discovery smoke check
+
+1. Open `account-service` in IntelliJ with an up-to-date Copilot plugin.
+2. Confirm all three custom agents appear in its agent selector. If they do
+   not, discovery has failed for this workspace/client; do not infer success
+   from files merely being present.
+3. Select `code-reviewer` and request: "Without modifying files, read CLAUDE.md,
+   docs\agents\code-reviewer.md, and the shared review skill. Report the active
+   role and available tools." Confirm the client shows the intended selection
+   and effective tools, not just an assistant's textual claim.
+4. Confirm the shared files are actually read before a scoped task. Use the
+   explicit-file fallback below if discovery is unavailable.
+
+This smoke check is manual and has not been completed as part of static
+configuration verification.
+
 Open `account-service` as the workspace and import its `pom.xml` in IntelliJ.
 Use an up-to-date Copilot client with custom-agent support and select
 `spring-developer`, `code-reviewer`, or `test-automation-engineer` in the
@@ -81,4 +124,5 @@ configure GitHub Actions, or automatically execute all agents.
 ## References
 
 - [Custom agent configuration](https://docs.github.com/en/copilot/reference/custom-agents-configuration)
+- [Repository custom-agent registration](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/create-custom-agents)
 - [Agent skills](https://docs.github.com/en/copilot/concepts/customizations/agent-skills)
