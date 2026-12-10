@@ -200,16 +200,16 @@ docker compose -f docker\compose.yaml down
 
 Keep responsibilities separated:
 
-| Location | Responsibility |
-|---|---|
-| `CLAUDE.md` | Project-wide rules and architecture: shared constraints for all work |
-| `docs/agents` | Shared role definitions: responsibilities, scope, and reporting |
-| `.claude/skills` | Reusable procedures and standards: how to perform a task |
-| `docs/AI-DEVELOPMENT-WORKFLOW.md` | Tool-neutral workflow, shared prompts, and human-review gates |
-| `.claude/agents` | Thin Claude registrations: tools, skill metadata, and shared-file references |
-| `.github/agents` | Thin Copilot registrations: tools and shared-file references |
-| `.github/copilot-instructions.md` | Copilot entry point to this file |
-| `.github/instructions` | Path-specific routing to shared rules and procedures, not separate standards |
+| Location                                    | Responsibility |
+|---------------------------------------------|---|
+| `CLAUDE.md`                                 | Project-wide rules and architecture: shared constraints for all work |
+| `docs/agents`                               | Shared role definitions: responsibilities, scope, and reporting |
+| `.claude/skills`                            | Reusable procedures and standards: how to perform a task |
+| `docs/workflows/AI-DEVELOPMENT-WORKFLOW.md` | Tool-neutral workflow, shared prompts, and human-review gates |
+| `.claude/agents`                            | Thin Claude registrations: tools, skill metadata, and shared-file references |
+| `.github/agents`                            | Thin Copilot registrations: tools and shared-file references |
+| `.github/copilot-instructions.md`           | Copilot entry point to this file |
+| `.github/instructions`                      | Path-specific routing to shared rules and procedures, not separate standards |
 
 Agents apply the project-wide rules and use their associated skills for
 task-specific procedures. Keep shared rules here rather than duplicating them
@@ -226,7 +226,7 @@ Each shared role lives in `docs/agents\<agent-name>.md`, and each skill lives
 in `.claude/skills\<skill-name>\SKILL.md`. Use only the agent or skill relevant
 to the requested work; do not launch all agents for every task.
 
-Assistant-specific discovery notes are in `docs/CLAUDE-WORKFLOW.md` and
-`docs/COPILOT-WORKFLOW.md`. Copilot files remain inside `account-service`;
+Assistant-specific discovery notes are in `docs/workflows/CLAUDE-WORKFLOW.md` and
+`docs/workflows/COPILOT-WORKFLOW.md`. Copilot files remain inside `account-service`;
 automatic discovery can be limited while this is nested in the parent
 `Interviews` Git repository.

@@ -6,11 +6,11 @@ See [DESIGN.md](docs/DESIGN.md) for architecture, authentication flows, profile 
 
 ## AI-assisted development
 
-See the [AI development workflow](docs/AI-DEVELOPMENT-WORKFLOW.md) for the
+See the [AI development workflow](docs/workflows/AI-DEVELOPMENT-WORKFLOW.md) for the
 tool-neutral implementation, testing, AI/human review, and delivery process.
-[Copilot workflow](docs/COPILOT-WORKFLOW.md) and
-[Claude workflow](docs/CLAUDE-WORKFLOW.md).
-Copilot configuration is stored inside `account-service\.github`. See the
+[Copilot workflow](docs/workflows/COPILOT-WORKFLOW.md) and
+[Claude workflow](docs/workflows/CLAUDE-WORKFLOW.md).
+Copilot configuration is stored inside `account-service/.github`. See the
 Copilot workflow for discovery limitations in the parent Git repository.
 
 ## What it demonstrates
@@ -31,7 +31,7 @@ Copilot workflow for discovery limitations in the parent Git repository.
 3. Set **Active profiles** to `local` (use **Modify options** if the field is hidden). Alternatively, add the environment variable `SPRING_PROFILES_ACTIVE=local`. Creating `application-local.yml` alone does not activate the profile.
 4. Apply the configuration and run the application. Confirm the console reports that the `local` profile is active and Tomcat has started on port `8080`. If the port is occupied, stop the other application before retrying.
 
-The local profile loads `src\main\resources\application-local.yml`, which configures the token issuer and the 900-second (15-minute) lifetime. Signing and validation use the same `security.jwt.secret` from `application.yml`; `JWT_SECRET` can override it.
+The local profile loads `src/main/resources/application-local.yml`, which configures the token issuer and the 900-second (15-minute) lifetime. Signing and validation use the same `security.jwt.secret` from `application.yml`; `JWT_SECRET` can override it.
 
 ## Test with IntelliJ Endpoints and HTTP Client
 

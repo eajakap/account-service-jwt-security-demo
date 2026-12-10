@@ -9,7 +9,7 @@ another assistant capable of reading the shared project guidance.
 
 | Document | Responsibility |
 |---|---|
-| [DESIGN.md](DESIGN.md) | Application architecture, authentication, and authorization design |
+| [DESIGN.md](../DESIGN.md) | Application architecture, authentication, and authorization design |
 | [CLAUDE-WORKFLOW.md](CLAUDE-WORKFLOW.md) | Claude agent selection, prompts, and workflow mapping |
 | [COPILOT-WORKFLOW.md](COPILOT-WORKFLOW.md) | Copilot registration, discovery, and shared-procedure routing |
 | This document | Tool-neutral engineering stages, review gates, and delivery criteria |

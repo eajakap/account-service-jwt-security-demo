@@ -88,7 +88,7 @@ When supported by the client, matching instructions supplement this file;
 overlapping matches can apply together. They do not define separate standards
 or automatically invoke agents.
 
-Read `docs/AI-DEVELOPMENT-WORKFLOW.md` for shared prompts and coordination.
+Read `docs/workflows/AI-DEVELOPMENT-WORKFLOW.md` for shared prompts and coordination.
 Role definitions live in `docs/agents`; the single shared procedure set lives
 in `.claude/skills`. Copilot agent registrations in `.github/agents` reference
 those files. Read the applicable role and skill explicitly before working;
@@ -97,4 +97,4 @@ do not create a parallel Copilot architecture.
 Do not commit unless explicitly requested.
 
 This project remains nested in a larger Git repository. Discovery depends on
-the client; see `docs/COPILOT-WORKFLOW.md` for setup and fallback instructions.
+the client; see `docs/workflows/COPILOT-WORKFLOW.md` for setup and fallback instructions.
