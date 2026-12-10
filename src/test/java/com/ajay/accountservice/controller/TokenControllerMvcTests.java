@@ -1,6 +1,8 @@
 package com.ajay.accountservice.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -126,8 +128,69 @@ class TokenControllerMvcTests {
     mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
   }
 
+  @Test
+  void listsOnlyIssuedSubjectsAccountsSortedByAccountId() throws Exception {
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + issueToken("ajay")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(2))
+        .andExpect(jsonPath("$[0].accountId").value("10001"))
+        .andExpect(jsonPath("$[1].accountId").value("10002"))
+        .andExpect(jsonPath("$[*].customerId", everyItem(is("ajay"))));
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + issueToken("john")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(1))
+        .andExpect(jsonPath("$[0].accountId").value("20001"))
+        .andExpect(jsonPath("$[0].customerId").value("john"));
+  }
+
+  @Test
+  void accountListRejectsMissingInvalidExpiredAndUnscopedTokens() throws Exception {
+    mockMvc.perform(get("/api/accounts")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer malformed"))
+        .andExpect(status().isUnauthorized());
+    Instant now = Instant.now();
+    String expired = hmacToken(now.minusSeconds(600), now.minusSeconds(300), "accounts.read");
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + expired))
+        .andExpect(status().isUnauthorized());
+    String valid = hmacToken(now, now.plusSeconds(900), "accounts.read");
+    mockMvc.perform(get("/api/accounts")
+            .header("Authorization", "Bearer " + SignedTokenTestSupport.withInvalidSignature(valid)))
+        .andExpect(status().isUnauthorized());
+    String unscoped = hmacToken(now, now.plusSeconds(900), "other");
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + unscoped))
+        .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void accountListIsEmptyForSubjectWithoutAccountsOrWithoutSubject() throws Exception {
+    Instant now = Instant.now();
+    String noAccounts = hmacToken("nobody", now, now.plusSeconds(900), "accounts.read");
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + noAccounts))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(0));
+    var noSubjectClaims = JwtClaimsSet.builder().issuer("account-service-local")
+        .issuedAt(now).expiresAt(now.plusSeconds(900)).claim("scope", "accounts.read").build();
+    String noSubject = jwtEncoder.encode(JwtEncoderParameters.from(
+        JwsHeader.with(MacAlgorithm.HS256).build(), noSubjectClaims)).getTokenValue();
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + noSubject))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(0));
+  }
+
+  private String issueToken(String username) throws Exception {
+    var response = mockMvc.perform(post("/api/auth/token")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(objectMapper.writeValueAsString(java.util.Map.of("username", username))))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    return objectMapper.readTree(response).get("accessToken").asText();
+  }
+
   private String hmacToken(Instant issuedAt, Instant expiresAt, String scope) {
-    var claims = JwtClaimsSet.builder().subject("ajay").issuer("account-service-local")
+    return hmacToken("ajay", issuedAt, expiresAt, scope);
+  }
+
+  private String hmacToken(String subject, Instant issuedAt, Instant expiresAt, String scope) {
+    var claims = JwtClaimsSet.builder().subject(subject).issuer("account-service-local")
         .issuedAt(issuedAt).expiresAt(expiresAt).claim("scope", scope).build();
     return jwtEncoder.encode(JwtEncoderParameters.from(
         JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();

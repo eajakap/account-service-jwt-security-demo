@@ -77,6 +77,10 @@ Authorization: Bearer {{accessToken}}
 
 ### 6. Try an account without a token (expected 401)
 GET {{baseUrl}}/api/accounts/10001
+
+### 7. List the token subject's accounts (ajay: 10001 and 10002)
+GET {{baseUrl}}/api/accounts
+Authorization: Bearer {{accessToken}}
 ```
 
 The health request should return **200** with `"status": "UP"`. Token generation should return **200** with this response shape:
@@ -93,7 +97,9 @@ The response handler saves the token as the HTTP Client global variable `accessT
 
 Requests 3 and 4 should return **200** with the corresponding account JSON. GET requests do not need a body. The token grants `accounts.read`, and its `sub` must match the account's `customerId`.
 
-To test as `john`, change the POST body to `{"username":"john"}` and run it again. The saved token is replaced: account `20001` should now return **200**, while `10001` and `10002` should return **403**. Re-run token generation whenever the token expires.
+Request 7 returns **200** with a JSON array of only the accounts whose `customerId` equals the token's `sub`, sorted by `accountId`. The owner comes from the verified token, not a request parameter. A subject that owns no accounts receives an empty array (`[]`).
+
+To test as `john`, change the POST body to `{"username":"john"}` and run it again. The saved token is replaced: account `20001` should now return **200**, while `10001` and `10002` should return **403**, and the account list contains only `20001`. Re-run token generation whenever the token expires.
 
 ### Troubleshooting
 
@@ -148,6 +154,10 @@ Content-Type: application/json
 GET {{baseUrl}}/api/accounts/10001
 Authorization: Bearer {{rsaAccessToken}}
 
+### Account list: ajay's accounts after ajay login, [] after admin login
+GET {{baseUrl}}/api/accounts
+Authorization: Bearer {{rsaAccessToken}}
+
 ### Admin endpoint: 403 for ajay, 200 after admin login
 GET {{baseUrl}}/api/admin
 Authorization: Bearer {{rsaAccessToken}}
@@ -180,6 +190,8 @@ With both profiles active, `application-local.yml` still loads, but the HMAC sec
 | `GET /api/accounts/10001` | Bearer token for `ajay` | 200 |
 | `GET /api/accounts/10002` | Bearer token for `ajay` | 200 |
 | `GET /api/accounts/20001` | Bearer token for `ajay` | 403 |
+| `GET /api/accounts` | Bearer token for `ajay` | 200 + `10001`, `10002` |
+| `GET /api/accounts` | Bearer token for `john` | 200 + `20001` |
 
 Generate a token with `{"username":"john"}` to access account `20001`; that token cannot access `10001` or `10002`. The RSA login, public, and admin endpoints are not enabled in this mode.
 
@@ -193,12 +205,14 @@ Generate a token with `{"username":"john"}` to access account `20001`; that toke
 | `GET /api/accounts/10001` | Bearer token for `ajay` | 200 |
 | `GET /api/accounts/10002` | Bearer token for `ajay` | 200 |
 | `GET /api/accounts/20001` | Bearer token for `ajay` | 403 |
+| `GET /api/accounts` | Bearer token for `ajay` | 200 + `10001`, `10002` |
+| `GET /api/accounts` | Bearer token for `admin` | 200 + `[]` |
 | `GET /api/admin` | Bearer token for `ajay` | 403 |
 | `GET /api/admin` | Login with `{"username":"admin","password":"admin123"}`, then use its bearer token | 200 |
 
 The RSA demo does not provision `john`. The `admin` user can access `/api/admin` but owns none of the sample accounts. The HMAC token endpoint is disabled in this mode.
 
-In both modes, send token/login bodies as `Content-Type: application/json`, then use the returned `accessToken` in the `Authorization` header with the `Bearer` scheme for protected requests. Missing, invalid, or expired tokens return **401** on account endpoints; a valid token without account scope or ownership returns **403**. Tokens from one mode cannot be used in the other, and restarting RSA mode invalidates previously issued RSA tokens.
+In both modes, send token/login bodies as `Content-Type: application/json`, then use the returned `accessToken` in the `Authorization` header with the `Bearer` scheme for protected requests. Missing, invalid, or expired tokens return **401** on account endpoints; a valid token without account scope returns **403**, as does a single-account request for an account the subject does not own. The account list never returns 403 for ownership: it contains only the subject's accounts, possibly none. Tokens from one mode cannot be used in the other, and restarting RSA mode invalidates previously issued RSA tokens.
 
 ## Docker
 From the project root:

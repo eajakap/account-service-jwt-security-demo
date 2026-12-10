@@ -1,6 +1,8 @@
 package com.ajay.accountservice.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -169,6 +171,54 @@ class RsaAuthenticationTests {
         .andExpect(status().isForbidden());
   }
 
+  @Test
+  void accountListReturnsOnlyLoggedInSubjectsAccountsSorted() throws Exception {
+    String token = login("ajay", "password123");
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(header().doesNotExist("Set-Cookie"))
+        .andExpect(jsonPath("$.length()").value(2))
+        .andExpect(jsonPath("$[0].accountId").value("10001"))
+        .andExpect(jsonPath("$[1].accountId").value("10002"))
+        .andExpect(jsonPath("$[*].customerId", everyItem(is("ajay"))));
+  }
+
+  @Test
+  void adminAccountListIsEmptyBecauseAdminDoesNotBypassOwnership() throws Exception {
+    String token = login("admin", "admin123");
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(0));
+  }
+
+  @Test
+  void accountListRejectsMissingInvalidExpiredWrongIssuerAndUnscopedTokens() throws Exception {
+    mockMvc.perform(get("/api/accounts")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer invalid"))
+        .andExpect(status().isUnauthorized());
+    Instant now = Instant.now();
+    var header = JwsHeader.with(SignatureAlgorithm.RS256).build();
+    var expired = JwtClaimsSet.builder().issuer(RsaSecurityConfig.ISSUER).subject("ajay")
+        .issuedAt(now.minusSeconds(600)).expiresAt(now.minusSeconds(300))
+        .claim("scope", "accounts.read").build();
+    String expiredToken = jwtEncoder.encode(JwtEncoderParameters.from(header, expired)).getTokenValue();
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + expiredToken))
+        .andExpect(status().isUnauthorized());
+    String validToken = rsaToken(RsaSecurityConfig.ISSUER, "accounts.read", List.of("USER"));
+    mockMvc.perform(get("/api/accounts")
+            .header("Authorization", "Bearer " + SignedTokenTestSupport.withInvalidSignature(validToken)))
+        .andExpect(status().isUnauthorized());
+    String wrongIssuer = rsaToken("another-issuer", "accounts.read", List.of("USER"));
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + wrongIssuer))
+        .andExpect(status().isUnauthorized());
+    String userWithoutScope = rsaToken(RsaSecurityConfig.ISSUER, null, List.of("USER"));
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + userWithoutScope))
+        .andExpect(status().isForbidden());
+    String adminWithoutScope = rsaToken(RsaSecurityConfig.ISSUER, null, List.of("ADMIN"));
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + adminWithoutScope))
+        .andExpect(status().isForbidden());
+  }
+
   private void assertAuthorityMapping(Object authorities) throws Exception {
     String token = rsaToken(RsaSecurityConfig.ISSUER, "accounts.read", authorities);
     var authentication = jwtAuthenticationConverter.convert(jwtDecoder.decode(token));
@@ -249,7 +299,14 @@ class RsaProfileIsolationTests {
         .andExpect(status().isOk());
     mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + rsa))
         .andExpect(status().isOk());
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + rsa))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(2))
+        .andExpect(jsonPath("$[0].accountId").value("10001"))
+        .andExpect(jsonPath("$[1].accountId").value("10002"));
     mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + hmac))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + hmac))
         .andExpect(status().isUnauthorized());
     mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + hmac))
         .andExpect(status().isUnauthorized());
@@ -280,5 +337,21 @@ class RsaProfileIsolationTests {
         .andExpect(status().isForbidden());
     mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + valid))
         .andExpect(status().isOk());
+  }
+
+  @Test
+  void combinedProfilesRejectAccountListForValidRsaTokenWithoutAccountScope() throws Exception {
+    Instant now = Instant.now();
+    var unscopedClaims = JwtClaimsSet.builder().issuer(RsaSecurityConfig.ISSUER).subject("ajay")
+        .issuedAt(now).expiresAt(now.plusSeconds(900))
+        .claim("authorities", List.of("USER")).build();
+    String unscoped = jwtEncoder.encode(JwtEncoderParameters.from(
+        JwsHeader.with(SignatureAlgorithm.RS256).build(), unscopedClaims)).getTokenValue();
+
+    // A rejected bearer token yields 401 even on public endpoints, so 200 here proves the token is valid.
+    mockMvc.perform(get("/api/public").header("Authorization", "Bearer " + unscoped))
+        .andExpect(status().isOk());
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + unscoped))
+        .andExpect(status().isForbidden());
   }
 }

@@ -3,6 +3,7 @@ package com.ajay.accountservice.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
@@ -70,6 +71,37 @@ class AccountServiceApplicationTests {
         .andExpect(status().isUnauthorized());
     mockMvc.perform(get("/actuator/health").header("Authorization", "Bearer malformed"))
         .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void defaultProfileAccountListRequiresScopeAndReturnsOnlyOwnedAccounts() throws Exception {
+    Instant now = Instant.now();
+    String scoped = token(claims().claim("scope", "accounts.read").build());
+    String unscoped = token(claims().claim("scope", "other").build());
+    String authoritiesOnly = token(claims().claim("authorities", List.of("SCOPE_accounts.read", "ADMIN")).build());
+    String expired = token(JwtClaimsSet.builder().subject("ajay").issuedAt(now.minusSeconds(600))
+        .expiresAt(now.minusSeconds(300)).claim("scope", "accounts.read").build());
+    String noAccounts = token(JwtClaimsSet.builder().subject("nobody").issuedAt(now)
+        .expiresAt(now.plusSeconds(900)).claim("scope", "accounts.read").build());
+
+    mockMvc.perform(get("/api/accounts")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + expired))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/accounts")
+            .header("Authorization", "Bearer " + SignedTokenTestSupport.withInvalidSignature(scoped)))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + unscoped))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + authoritiesOnly))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + scoped))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(2))
+        .andExpect(jsonPath("$[0].accountId").value("10001"))
+        .andExpect(jsonPath("$[1].accountId").value("10002"));
+    mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + noAccounts))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(0));
   }
 
   private JwtClaimsSet.Builder claims() {

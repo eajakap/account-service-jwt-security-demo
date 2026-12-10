@@ -166,7 +166,7 @@ mvn clean verify
 Use focused tests during development:
 
 ```powershell
-mvn "-Dtest=TokenControllerTests" test
+mvn "-Dtest=TokenControllerTest,TokenControllerMvcTests" test
 mvn "-Dtest=RsaAuthenticationTests,RsaProfileIsolationTests" test
 ```
 

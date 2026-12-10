@@ -45,7 +45,7 @@ check that:
 Start with the relevant existing selection:
 
 ```powershell
-mvn "-Dtest=TokenControllerTests" test
+mvn "-Dtest=TokenControllerTest,TokenControllerMvcTests" test
 mvn "-Dtest=RsaAuthenticationTests,RsaProfileIsolationTests" test
 ```
 

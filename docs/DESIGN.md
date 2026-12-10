@@ -209,10 +209,13 @@ JWT claims are signed, not encrypted. Clients must treat the token as a credenti
 | `POST /auth/login` | Controller not enabled | Public credential-based login |
 | `GET /api/public` | Controller not enabled | Public |
 | `GET /api/admin` | Controller not enabled | Requires `ADMIN` |
+| `GET /api/accounts` | Requires `SCOPE_accounts.read`; returns only the subject's accounts | Same |
 | `GET /api/accounts/{accountId}` | Requires `SCOPE_accounts.read` and ownership | Same |
 | Other requests | Authentication required | Authentication required |
 
-Account authorization has two layers: the filter chain requires `SCOPE_accounts.read`, then `AccountController` requires JWT `sub` to equal the account's `customerId`. `ADMIN` does not bypass ownership. Both an unknown account ID and an account owned by another user produce **403**.
+Account authorization has two layers: the filter chain requires `SCOPE_accounts.read`, then ownership is enforced against the verified JWT `sub`. For a single account, `AccountController` requires `sub` to equal the account's `customerId`. Both an unknown account ID and an account owned by another user produce **403**. For the account list, `AccountService.getAccountsForCustomer` returns only accounts whose `customerId` equals `sub`, sorted by `accountId`. The owner is never taken from a request parameter, and a subject with no accounts (or a token without `sub`) receives **200** with `[]`. `ADMIN` does not bypass ownership in either case.
+
+The `/api/accounts/**` matcher in both filter chains also matches the bare `/api/accounts` path, so the list endpoint requires the same scope. Tests in every profile assert that an otherwise valid token without `accounts.read` receives **403** there.
 
 Missing, invalid, or expired bearer tokens on protected endpoints produce **401**. A valid token with insufficient authority produces **403**; Spring may describe this as `insufficient_scope`, including when the missing authority is `ADMIN`.
 
@@ -264,6 +267,29 @@ sequenceDiagram
         end
     end
     Note over Security,Controller: ADMIN does not bypass scope or account ownership checks
+```
+
+### Account list request (both modes)
+
+`GET /api/accounts` follows the same authentication and scope path as the diagram above. Only the step after authorization differs:
+
+```mermaid
+sequenceDiagram
+    participant Client as HTTP Client
+    participant Security as Endpoint authorization
+    participant Controller as AccountController
+    participant Service as AccountService
+
+    Client->>Security: GET /api/accounts (validated JWT)
+    alt Missing SCOPE_accounts.read
+        Security-->>Client: 403 Forbidden
+    else Account scope present
+        Security->>Controller: getAccounts(authenticated Jwt)
+        Controller->>Service: getAccountsForCustomer(Jwt.sub)
+        Service-->>Controller: Accounts with customerId == sub, sorted by accountId
+        Controller-->>Client: 200 JSON array (empty when the subject owns none)
+    end
+    Note over Security,Service: Owner comes only from the verified sub; ADMIN receives only its own accounts
 ```
 
 ### Public and admin requests (RSA mode)
@@ -320,6 +346,6 @@ Other necessary production changes include HTTPS, managed signing secrets/keys a
 
 JUnit 5 unit tests under the `controller` and `service` test packages exercise account lookup, ownership decisions, token claim construction, authentication failures, and response mapping without starting Spring. Mockito isolates collaborators; signed-token integration tests separately verify the security filter chain and cryptographic behavior.
 
-`TokenControllerTests` covers local token issuance and account access. `RsaAuthenticationTests` covers RSA login, claims, account/admin authorization, malformed login requests, and missing/invalid/expired tokens. `RsaProfileIsolationTests` checks RSA bean isolation when both profiles are active.
+`TokenControllerTest` and `TokenControllerMvcTests` cover local token issuance and account access. `RsaAuthenticationTests` covers RSA login, claims, account/admin authorization, malformed login requests, and missing/invalid/expired tokens. `RsaProfileIsolationTests` checks RSA bean isolation when both profiles are active.
 
 See [README.md](../README.md) for IntelliJ profile setup, runnable HTTP Client requests, expected response codes, and Docker instructions.

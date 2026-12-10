@@ -1,9 +1,12 @@
 package com.ajay.accountservice.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import com.ajay.accountservice.model.Account;
 import com.ajay.accountservice.service.AccountService;
@@ -38,6 +41,23 @@ class AccountControllerTest {
     var response = controller.getAccount("10001", otherUser);
     assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     assertThat(response.getBody()).isNull();
+  }
+
+  @Test
+  void listsAccountsForVerifiedSubjectOnly() {
+    var owned = List.of(account, new Account("10002", "ajay", "SAVINGS", BigDecimal.ONE));
+    when(service.getAccountsForCustomer("ajay")).thenReturn(owned);
+    assertThat(controller.getAccounts(jwt)).isEqualTo(owned);
+    verify(service).getAccountsForCustomer("ajay");
+    verifyNoMoreInteractions(service);
+  }
+
+  @Test
+  void listReturnsEmptyListForSubjectWithoutAccounts() {
+    var admin = Jwt.withTokenValue("synthetic-token").header("alg", "RS256").subject("admin")
+        .claim("authorities", List.of("ADMIN")).build();
+    when(service.getAccountsForCustomer("admin")).thenReturn(List.of());
+    assertThat(controller.getAccounts(admin)).isEmpty();
   }
 
   @Test

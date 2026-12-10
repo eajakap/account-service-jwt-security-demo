@@ -96,7 +96,7 @@ client when `/error` is secured.
 Run commands from the project directory:
 
 ```powershell
-mvn "-Dtest=TokenControllerTests" test
+mvn "-Dtest=TokenControllerTest,TokenControllerMvcTests" test
 mvn "-Dtest=RsaAuthenticationTests,RsaProfileIsolationTests" test
 ```
 
