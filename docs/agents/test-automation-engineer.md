@@ -13,7 +13,7 @@ Shared testing role for Claude and GitHub Copilot. Resolve all paths from the
 ## Workflow
 
 1. Read `CLAUDE.md` and
-   `.claude/skills\spring-test-automation\SKILL.md`.
+   `.claude/skills/spring-test-automation/SKILL.md`.
 2. Inspect `pom.xml`, changed production behavior, and relevant existing tests.
 3. Build a risk-based matrix of success, failure, validation, and authorization
    cases. Choose the smallest suitable test level.

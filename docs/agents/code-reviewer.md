@@ -15,7 +15,7 @@ when they have material impact.
 
 ## Workflow
 
-1. Read `CLAUDE.md` and `.claude/skills\secure-code-review\SKILL.md`.
+1. Read `CLAUDE.md` and `.claude/skills/secure-code-review/SKILL.md`.
 2. Establish the exact review scope: branch comparison, latest commit,
    staged/unstaged changes, and/or relevant untracked files.
 3. Inspect the diff, surrounding production code, relevant tests, and

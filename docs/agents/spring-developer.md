@@ -13,7 +13,7 @@ from the `account-service` project directory.
 ## Workflow
 
 1. Read `CLAUDE.md` for project-wide rules.
-2. Read `.claude/skills\spring-development\SKILL.md` for the shared procedure.
+2. Read `.claude/skills/spring-development/SKILL.md` for the shared procedure.
 3. Inspect `pom.xml`, affected production code, existing tests, and relevant
    sections of `docs/DESIGN.md`.
 4. Identify affected profiles and endpoints, then state a short implementation plan.
