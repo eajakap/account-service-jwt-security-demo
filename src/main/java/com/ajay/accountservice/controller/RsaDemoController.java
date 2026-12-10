@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@Profile("rsa")
+@Profile("rsa | keycloak")
 public class RsaDemoController {
   @GetMapping("/api/public")
   public Map<String, String> publicEndpoint() {

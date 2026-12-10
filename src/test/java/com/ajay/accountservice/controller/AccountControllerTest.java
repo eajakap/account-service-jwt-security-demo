@@ -17,13 +17,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 @ExtendWith(MockitoExtension.class)
 class AccountControllerTest {
   @Mock private AccountService service;
   @InjectMocks private AccountController controller;
-  private final Jwt jwt = Jwt.withTokenValue("synthetic-token")
-      .header("alg", "RS256").subject("ajay").build();
+  private final JwtAuthenticationToken jwt = authentication(
+      Jwt.withTokenValue("synthetic-token").header("alg", "RS256").subject("ajay").build(), "ajay");
   private final Account account = new Account("10001", "ajay", "CHECKING", BigDecimal.TEN);
 
   @Test
@@ -37,7 +38,8 @@ class AccountControllerTest {
   @Test
   void rejectsOtherOwnersWithoutReturningAccountData() {
     when(service.getAccount("10001")).thenReturn(Optional.of(account));
-    var otherUser = Jwt.withTokenValue("synthetic-token").header("alg", "RS256").subject("admin").build();
+    var otherUser = authentication(
+        Jwt.withTokenValue("synthetic-token").header("alg", "RS256").subject("admin").build(), "admin");
     var response = controller.getAccount("10001", otherUser);
     assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     assertThat(response.getBody()).isNull();
@@ -54,10 +56,21 @@ class AccountControllerTest {
 
   @Test
   void listReturnsEmptyListForSubjectWithoutAccounts() {
-    var admin = Jwt.withTokenValue("synthetic-token").header("alg", "RS256").subject("admin")
-        .claim("authorities", List.of("ADMIN")).build();
+    var admin = authentication(Jwt.withTokenValue("synthetic-token").header("alg", "RS256").subject("admin")
+        .claim("authorities", List.of("ADMIN")).build(), "admin");
     when(service.getAccountsForCustomer("admin")).thenReturn(List.of());
     assertThat(controller.getAccounts(admin)).isEmpty();
+  }
+
+  @Test
+  void ownershipUsesAuthenticationNameRatherThanJwtSubject() {
+    var keycloakStyle = authentication(Jwt.withTokenValue("synthetic-token").header("alg", "RS256")
+        .subject("5f0c1d2e-0000-4000-8000-000000000001").claim("customer_id", "ajay").build(), "ajay");
+    when(service.getAccount("10001")).thenReturn(Optional.of(account));
+    when(service.getAccountsForCustomer("ajay")).thenReturn(List.of(account));
+    assertThat(controller.getAccount("10001", keycloakStyle).getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(controller.getAccounts(keycloakStyle)).containsExactly(account);
+    verify(service).getAccountsForCustomer("ajay");
   }
 
   @Test
@@ -66,5 +79,9 @@ class AccountControllerTest {
     var response = controller.getAccount("missing", jwt);
     assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     assertThat(response.getBody()).isNull();
+  }
+
+  private static JwtAuthenticationToken authentication(Jwt jwt, String name) {
+    return new JwtAuthenticationToken(jwt, List.of(), name);
   }
 }

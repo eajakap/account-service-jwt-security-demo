@@ -36,7 +36,7 @@ import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
-@Profile("rsa")
+@Profile("rsa & !keycloak")
 public class RsaSecurityConfig {
   public static final String ISSUER = "account-service-rsa";
 

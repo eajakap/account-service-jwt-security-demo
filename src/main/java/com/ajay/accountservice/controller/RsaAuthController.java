@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
-@Profile("rsa")
+@Profile("rsa & !keycloak")
 public class RsaAuthController {
   private final RsaTokenService tokenService;
 

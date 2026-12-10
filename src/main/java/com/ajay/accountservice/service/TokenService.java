@@ -13,7 +13,7 @@ import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.stereotype.Service;
 
 @Service
-@Profile("local & !rsa")
+@Profile("local & !rsa & !keycloak")
 public class TokenService {
   private static final Map<String, String> SAMPLE_USERS = Map.of(
       "ajay", "ajay",

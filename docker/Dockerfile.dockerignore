@@ -2,3 +2,6 @@ target
 .idea
 *.iml
 .git
+# Local Keycloak bootstrap credentials (docker/.env, also gitignored) and their committed template are not needed by the image.
+docker/.env
+docker/keycloak.env.template

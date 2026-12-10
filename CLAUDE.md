@@ -3,8 +3,9 @@
 ## Project overview
 
 This is a Java 17 Spring Boot REST application secured with Spring Security
-and RSA-signed JWT bearer tokens in the `rsa` profile. A separate `local`
-profile supports HMAC-signed demo tokens.
+and JWT bearer tokens. The `rsa` profile issues RSA-signed tokens, the `local`
+profile issues HMAC-signed demo tokens, and the `keycloak` profile validates
+RS256 access tokens issued by a locally run Keycloak server.
 
 Main capabilities:
 
@@ -12,13 +13,16 @@ Main capabilities:
 - Generate RSA-signed JWT access tokens
 - Generate HMAC demo tokens through `POST /api/auth/token` in local mode
 - Validate JWT bearer tokens
+- Validate Keycloak-issued access tokens (Authorization Code + PKCE) in
+  `keycloak` mode
 - Protect REST endpoints
 - Enforce authority-based access control and account ownership
 - Test authentication and authorization behavior
 
 This is a local interview/demo application, not a production identity platform.
-It authenticates locally and does not use Spring Authorization Server or an
-external identity provider.
+In the `local` and `rsa` profiles it authenticates users and issues tokens
+itself. In the `keycloak` profile, Keycloak is the external token issuer and
+Account Service issues no tokens. It does not use Spring Authorization Server.
 
 ## Technology stack
 
@@ -100,30 +104,67 @@ not committed configuration. Redact sensitive values before sharing diagnostics.
 If a real secret is exposed, revoke or rotate it; deleting it from the latest
 file alone does not remove it from history.
 
+The Keycloak realm file (`docker/keycloak/account-demo-realm.json`) may contain
+only clearly marked synthetic local-demo passwords. Keycloak admin credentials
+belong in `docker/.env`. The committed `docker/keycloak.env.template` contains
+placeholders only; developers copy it to `docker/.env` before starting the
+Keycloak environment. `docker/.env` holds the actual local bootstrap values,
+must never be committed, and must stay excluded by `.gitignore` and from the
+Docker build context by `docker/Dockerfile.dockerignore`. The template stays in
+the repository but is not needed in the Account Service build context, so the
+same ignore file excludes it too. Never commit realm exports containing
+generated IDs, signing keys, client secrets, or password hashes. The realm file
+must explicitly list the built-in client scopes `basic`, `roles`, `profile`,
+`email`, `web-origins`, and `acr`; live verification showed that omitting them
+removes `sub`, `preferred_username`, and `realm_access` from tokens.
+
 ## Spring Security rules
 
 - Use `SecurityFilterChain` configuration.
-- Keep RSA API security stateless. The existing HMAC configuration retains
-  default session behavior; do not change it incidentally.
+- Keep RSA and Keycloak API security stateless. The existing HMAC
+  configuration retains default session behavior; do not change it
+  incidentally.
 - Accept JWTs through the Authorization header using the Bearer scheme.
 - Return 401 when authentication is missing or invalid on protected endpoints.
 - Return 403 when authentication succeeds but authority is insufficient.
 - Validate token signature and expiration.
-- Validate issuer and audience where configured. RSA currently validates its
-  expected issuer; neither mode currently validates audience.
+- Validate issuer and audience where configured. RSA validates its expected
+  issuer. Keycloak mode requires a valid signature; a present `exp` claim,
+  validated with the existing 60-second clock skew; `nbf` validated with the
+  same 60-second clock skew when present (`nbf` itself remains optional); the
+  exact issuer `http://localhost:8180/realms/account-demo`; audience
+  `account-service`; and a valid `customer_id`. A missing or invalid `exp`
+  makes a Keycloak token invalid (401). HMAC validates neither issuer nor
+  audience. Local/HMAC and RSA validation behavior is unchanged by these
+  Keycloak rules, and Keycloak validation must never fall back to HMAC or RSA
+  validation. Keep the Keycloak issuer and audience fixed; only the JWKS URL is
+  environment-specific.
 - Never trust claims from an unverified token.
 - Never place sensitive information inside JWT claims.
 - RSA private keys must only be used for signing.
 - RSA public keys must be used for verification.
 - Use Spring Security encoders/decoders instead of implementing JWT cryptography.
-- Preserve `SCOPE_accounts.read` and subject-to-customer ownership checks on
-  account endpoints. `ADMIN` must not bypass either check.
+- Preserve `SCOPE_accounts.read` and ownership checks on account endpoints.
+  The owner is the verified authentication name: JWT `sub` in `local`/`rsa`,
+  and the `customer_id` claim in `keycloak`. `ADMIN` must not bypass either
+  check. In Keycloak mode, never fall back from `customer_id` to `sub`,
+  `preferred_username`, request parameters, or headers; a missing, blank,
+  non-string, or invalid-format (`^[A-Za-z0-9_-]{1,64}$`) `customer_id` is an
+  invalid token (401), never 403 or an empty result.
 - Preserve both scope mapping and unprefixed `USER` / `ADMIN` authority mapping
   in RSA mode.
-- Preserve profile isolation: `rsa` takes precedence over `local`, and the
-  passwordless local token issuer must never be enabled alongside RSA.
-- Without either profile, HMAC validation remains available, but no
-  token-issuing controller is registered.
+- In Keycloak mode, map `scope` to `SCOPE_*` and only the realm roles `USER`
+  and `ADMIN` from `realm_access.roles`. Ignore other realm roles, client
+  roles, and the RSA-style `authorities` claim.
+- Preserve profile isolation with precedence `keycloak` > `rsa` > `local`. Any
+  combination including `keycloak` activates only Keycloak resource-server
+  security: no HMAC or RSA chain, decoder, encoder, user store, or
+  token-issuing controller. The passwordless local token issuer must never be
+  enabled alongside RSA or Keycloak.
+- Without `local`, `rsa`, or `keycloak`, HMAC validation remains available, but
+  no token-issuing controller is registered.
+- If Keycloak's JWKS is unreachable, tokens must not be accepted; do not add a
+  fallback to HMAC or RSA validation.
 - Generated RSA keys change on restart. Do not describe ephemeral keys or
   fixed demo users as production-ready.
 - Consider servlet error dispatch behavior when changing status handling:
@@ -154,6 +195,10 @@ Do not mock away signature validation when testing token issuance/verification.
 Avoid sleeps for expiration tests and account for validation clock skew.
 MockMvc does not always reproduce servlet-container error redispatch.
 
+Keycloak-mode tests must not require Docker or a running Keycloak. Use
+`TestJwksServer` with real RS256 signatures and the Boot-configured decoder; do
+not mock signature, issuer, audience, or `customer_id` validation.
+
 ## Required verification
 
 Before reporting implementation completion, run from `account-service` using
@@ -168,12 +213,15 @@ Use focused tests during development:
 ```powershell
 mvn "-Dtest=TokenControllerTest,TokenControllerMvcTests" test
 mvn "-Dtest=RsaAuthenticationTests,RsaProfileIsolationTests" test
+mvn "-Dtest=KeycloakSecurityConfigTest,KeycloakAuthenticationTests,KeycloakJwksUnavailableTests,*ProfileIsolationTests" test
 ```
 
-For Docker configuration changes, also run:
+For Docker configuration changes, also run (the Keycloak override requires
+`docker\.env`):
 
 ```powershell
 docker compose -f docker\compose.yaml config --quiet
+docker compose -f docker\compose.yaml -f docker\compose.keycloak.yaml config --quiet
 ```
 
 Report verification failures or unavailable tooling explicitly. Do not claim
@@ -187,6 +235,7 @@ Select one application mode:
 ```powershell
 mvn spring-boot:run "-Dspring-boot.run.profiles=local"
 mvn spring-boot:run "-Dspring-boot.run.profiles=rsa"
+mvn spring-boot:run "-Dspring-boot.run.profiles=keycloak"
 ```
 
 Docker Compose defaults to `local`:
@@ -194,6 +243,14 @@ Docker Compose defaults to `local`:
 ```powershell
 docker compose -f docker\compose.yaml up --build
 docker compose -f docker\compose.yaml down
+```
+
+Keycloak mode (requires `docker\.env`; copy it from `docker\keycloak.env.template`):
+
+```powershell
+docker compose -f docker\compose.yaml -f docker\compose.keycloak.yaml up -d keycloak
+docker compose -f docker\compose.yaml -f docker\compose.keycloak.yaml up --build
+docker compose -f docker\compose.yaml -f docker\compose.keycloak.yaml down
 ```
 
 ## Shared AI architecture

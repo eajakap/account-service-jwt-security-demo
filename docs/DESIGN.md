@@ -4,7 +4,7 @@
 
 This Java 17 / Spring Boot application demonstrates JWT authentication, scope-based authorization, role/authority checks, and account ownership checks. It is a local interview/demo application, not a production identity platform.
 
-The application performs token issuance and resource-server duties in the same process. It does **not** use an external authentication server or Spring Authorization Server. Spring Security's OAuth2 Resource Server support validates incoming bearer tokens; that dependency does not provide an OAuth2/OIDC authorization server.
+In the `local` and `rsa` profiles, the application performs token issuance and resource-server duties in the same process. In the `keycloak` profile, a locally run Keycloak server is the external authorization server: it authenticates users and issues access tokens, and Account Service is only a resource server. The application never uses Spring Authorization Server. Spring Security's OAuth2 Resource Server support validates incoming bearer tokens; that dependency does not provide an OAuth2/OIDC authorization server.
 
 ```text
 HTTP Client
@@ -19,10 +19,11 @@ HTTP Client
                                   |
                                   +--> AccountController --> AccountService
                                          |
-                                         +--> JWT subject / account owner check
+                                         +--> verified owner identity / account owner check
+                                              (sub in local/rsa, customer_id in keycloak)
 ```
 
-`AccountService` stores sample accounts in memory. There is no database, external user directory, API gateway, or remote token-validation call.
+`AccountService` stores sample accounts in memory. There is no database, API gateway, or token-introspection call. Only the `keycloak` profile uses an external identity provider, and it contacts Keycloak only to fetch the public signing keys (JWKS).
 
 ## Profile selection
 
@@ -32,10 +33,21 @@ HTTP Client
 | `local` | `SecurityConfig`, HMAC validation | `TokenController` / `TokenService` |
 | `rsa` | `RsaSecurityConfig`, RSA validation | `RsaAuthController` / `RsaTokenService` |
 | `local,rsa` | RSA takes precedence | RSA login only |
+| `keycloak`, `local,keycloak`, `rsa,keycloak`, `local,rsa,keycloak` | `KeycloakSecurityConfig`, Keycloak JWKS validation | None in Account Service (Keycloak issues tokens) |
 
-`SecurityConfig` has `@Profile("!rsa")`. The local token controller and service have `@Profile("local & !rsa")`. RSA components have `@Profile("rsa")`. These conditions prevent conflicting filter chains and encoder/decoder beans, and prevent unauthenticated local issuance from being used in RSA mode.
+Precedence is `keycloak` > `rsa` > `local`.
 
-`application.yml` loads in all modes. `application-local.yml` loads whenever `local` is active, including alongside `rsa`, but its issuer/lifetime settings are used only by the HMAC token service. There is currently no `application-rsa.yml`: RSA issuer and lifetime are defined in Java. Profile activation does not require a matching YAML file.
+| Component | `@Profile` |
+|---|---|
+| `KeycloakSecurityConfig` | `keycloak` |
+| `SecurityConfig` (HMAC) | `!rsa & !keycloak` |
+| `RsaSecurityConfig`, `RsaAuthController`, `RsaTokenService` | `rsa & !keycloak` |
+| `TokenController`, `TokenService` | `local & !rsa & !keycloak` |
+| `RsaDemoController` (`/api/public`, `/api/admin`) | `rsa \| keycloak` |
+
+These conditions prevent conflicting filter chains and encoder/decoder beans, and prevent unauthenticated local issuance from being used in RSA or Keycloak mode. They matter especially for Keycloak: Spring Boot creates the Keycloak `JwtDecoder` only when no other `JwtDecoder` bean exists, so an active HMAC configuration would otherwise silently replace it. `KeycloakProfileIsolationTests` checks all four Keycloak combinations.
+
+`application.yml` loads in all modes. `application-local.yml` loads whenever `local` is active, including alongside `rsa`, but its issuer/lifetime settings are used only by the HMAC token service. There is currently no `application-rsa.yml`: RSA issuer and lifetime are defined in Java. Profile activation does not require a matching YAML file. `application-keycloak.yml` holds the fixed Keycloak issuer and audience and an environment-overridable JWKS URL.
 
 ### Startup and profile selection
 
@@ -48,19 +60,25 @@ sequenceDiagram
 
     IDE->>Boot: Start with active profiles
     Boot->>Boot: Load application.yml and active profile YAML
-    alt rsa is active (including local,rsa)
+    alt keycloak is active (with or without local/rsa)
+        Boot->>Config: Activate KeycloakSecurityConfig and RsaDemoController
+        Note over Boot,Config: HMAC, RSA, and local token issuance disabled
+        Boot->>Config: Auto-configure JwtDecoder (JWKS URL, issuer, audience, customer_id validator)
+        Note over Config,Keys: Keycloak keys are fetched on first use, not at startup
+        Config->>Config: Configure stateless JWT filter chain and Keycloak authority converter
+    else rsa is active without keycloak (including local,rsa)
         Boot->>Config: Activate RsaSecurityConfig and RSA controllers/services
         Note over Boot,Config: HMAC configuration and local token issuance disabled
         Config->>Keys: Generate 2048-bit RSA key pair
         Keys-->>Config: Private key for signing, public key for verification
         Config->>Config: Register BCrypt users and AuthenticationManager
         Config->>Config: Configure stateless JWT filter chain and authority converter
-    else local is active without rsa
+    else local is active without rsa or keycloak
         Boot->>Config: Activate SecurityConfig and local token controller/service
         Config->>Keys: Read shared secret (JWT_SECRET override supported)
         Keys-->>Config: Same HMAC key for signing and verification
         Config->>Config: Configure JWT filter chain and default scope converter
-    else Neither local nor rsa is active
+    else None of local, rsa, or keycloak is active
         Boot->>Config: Activate HMAC validation only
         Note over Boot,Config: No token-issuing controller is registered
     end
@@ -174,9 +192,79 @@ At startup, `rsaKeyPair` generates a 2048-bit RSA key pair. `NimbusJwtEncoder` s
 
 Keys are not persisted or published as JWKS. Restarting invalidates existing RSA tokens, and separately started instances cannot validate each other's tokens. HMAC and RSA tokens are not interchangeable.
 
+## Keycloak resource-server flow
+
+Keycloak 26.8.2 runs from `docker/compose.keycloak.yaml` in `start-dev` mode on host port 8180 and imports `docker/keycloak/account-demo-realm.json`. The public client `account-service-cli` allows only Authorization Code with PKCE (S256), with the single redirect URI `http://127.0.0.1:8765/callback`. Password, implicit, client-credentials, and device grants are disabled.
+
+```mermaid
+sequenceDiagram
+    participant User as User / browser
+    participant Client as HTTP Client (PKCE)
+    participant KC as Keycloak (localhost:8180)
+    participant Filter as Account Service security
+    participant Controller as AccountController
+
+    Client->>User: Open authorization endpoint (code_challenge S256, scope openid accounts.read)
+    User->>KC: Sign in
+    KC-->>Client: Redirect to http://127.0.0.1:8765/callback with code
+    Client->>KC: Token request (code + code_verifier)
+    KC-->>Client: RS256 access token (iss, aud, customer_id, scope, realm_access)
+    Client->>Filter: GET /api/accounts with Bearer token
+    Filter->>KC: Fetch JWKS (first use, unknown kid, or cache refresh)
+    Filter->>Filter: Verify signature, required exp, optional nbf, iss, aud, customer_id
+    alt Validation fails
+        Filter-->>Client: 401 invalid_token
+    else Missing SCOPE_accounts.read
+        Filter-->>Client: 403 insufficient_scope
+    else Valid
+        Filter->>Controller: Authentication name = customer_id
+        Controller-->>Client: 200 accounts owned by customer_id
+    end
+```
+
+### Issuer, keys, and audience
+
+`KC_HOSTNAME=http://localhost:8180` fixes Keycloak's frontend URL. Live verification against 26.8.2 confirmed that both the discovery `issuer` and the token `iss` are exactly `http://localhost:8180/realms/account-demo`, including when discovery is requested from inside the Docker network. Discovery from a container therefore points back to `localhost`, so the design does not use issuer-based discovery. It sets the JWKS URL explicitly and checks the issuer as a fixed string:
+
+| Setting | Host mode | Docker mode |
+|---|---|---|
+| `issuer-uri` (string comparison only) | `http://localhost:8180/realms/account-demo` | same |
+| `jwk-set-uri` | `http://localhost:8180/realms/account-demo/protocol/openid-connect/certs` | `http://keycloak:8080/realms/account-demo/protocol/openid-connect/certs` via `KEYCLOAK_JWK_SET_URI` |
+| `audiences` | `account-service` (fixed, not overridable) | same |
+
+Spring Boot 3.2.9 builds a `NimbusJwtDecoder` from these properties. Its validator is the combination of:
+- the default timestamp validator with the issuer check;
+- an `aud` validator requiring `account-service` (string or array form);
+- every `OAuth2TokenValidator<Jwt>` bean.
+
+Spring's timestamp validator checks `exp` and `nbf` (with 60 seconds of clock skew) only when they are present. `KeycloakSecurityConfig` therefore contributes two validator beans:
+- one requiring an `exp` claim;
+- one requiring a valid `customer_id`.
+
+`nbf` remains optional. Tests confirm the production decoder rejects an otherwise valid token missing either claim. These beans exist only in the `keycloak` profile and are consumed only by Boot's auto-configured decoder; the HMAC and RSA decoders are explicit beans with their own validators. Signing keys are fetched lazily, so Keycloak need not be running at Account Service startup.
+
+When the JWKS cannot be fetched (for example, Keycloak is stopped and no key is cached), Spring Security raises `AuthenticationServiceException` and the container returns **500**. Live testing confirmed this; there is no fallback to HMAC/RSA validation and no unverified token is accepted. Keys already cached by a running instance keep validating unexpired tokens.
+
+### Claims, authorities, and ownership
+
+| Claim | Use |
+|---|---|
+| `iss`, `aud`, `exp` (required), `nbf` (optional), signature | Validated; failure or a missing `exp` gives 401 |
+| `customer_id` | Required single string matching `[A-Za-z0-9_-]{1,64}`; becomes the authentication name and account owner. Missing or invalid gives 401 `invalid_token` |
+| `scope` | `SCOPE_*` authorities (`accounts.read` is an optional client scope) |
+| `realm_access.roles` | Only `USER` and `ADMIN` become unprefixed authorities |
+| `sub`, `preferred_username` | Not used for authorization (`sub` is a Keycloak UUID; usernames are mutable) |
+| `resource_access`, `authorities` | Ignored in Keycloak mode |
+
+`customer_id` comes from a managed Keycloak user-profile attribute: users can view it, only admins can edit it. A dedicated default client scope, `account-service`, emits it to the access token (not the ID token) together with the audience mapper. A token requested without `accounts.read` therefore still carries `aud` and `customer_id`, and receives **403** rather than **401**.
+
+A token without a usable `customer_id` cannot identify an account owner for this resource server, so it is treated as invalid: **401**, like a wrong audience or issuer. It never falls back to another claim. The demo client uses `fullScopeAllowed=false` with scope mappings for `USER` and `ADMIN` only, so Keycloak's default roles are not emitted.
+
+The realm file includes Keycloak's built-in client scopes (`basic`, `roles`, `profile`, `email`, `web-origins`, `acr`) and sets them as realm defaults. During live verification, an import that listed only custom scopes suppressed the built-ins, and tokens lacked `sub`, `preferred_username`, and `realm_access`.
+
 ## JWT claims and authority mapping
 
-Both issuers produce 15-minute tokens by default:
+Both in-process issuers (`local` and `rsa`) produce 15-minute tokens by default. Keycloak claims are described in [Keycloak resource-server flow](#keycloak-resource-server-flow).
 
 | Claim | Purpose |
 |---|---|
@@ -202,18 +290,18 @@ JWT claims are signed, not encrypted. Clients must treat the token as a credenti
 
 ## Authorization rules
 
-| Endpoint | HMAC/local mode | RSA mode |
-|---|---|---|
-| `GET /actuator/health` | Public | Public |
-| `POST /api/auth/token` | Public; controller exists only with `local` | Denied; controller disabled |
-| `POST /auth/login` | Controller not enabled | Public credential-based login |
-| `GET /api/public` | Controller not enabled | Public |
-| `GET /api/admin` | Controller not enabled | Requires `ADMIN` |
-| `GET /api/accounts` | Requires `SCOPE_accounts.read`; returns only the subject's accounts | Same |
-| `GET /api/accounts/{accountId}` | Requires `SCOPE_accounts.read` and ownership | Same |
-| Other requests | Authentication required | Authentication required |
+| Endpoint | HMAC/local mode | RSA mode | Keycloak mode |
+|---|---|---|---|
+| `GET /actuator/health` | Public | Public | Public |
+| `POST /api/auth/token` | Public; controller exists only with `local` | Denied; controller disabled | Denied; controller disabled |
+| `POST /auth/login` | Controller not enabled | Public credential-based login | Denied; controller disabled |
+| `GET /api/public` | Controller not enabled | Public | Public |
+| `GET /api/admin` | Controller not enabled | Requires `ADMIN` | Requires `ADMIN` (realm role) |
+| `GET /api/accounts` | Requires `SCOPE_accounts.read`; returns only the owner's accounts | Same | Same (owner = `customer_id`) |
+| `GET /api/accounts/{accountId}` | Requires `SCOPE_accounts.read` and ownership | Same | Same (owner = `customer_id`) |
+| Other requests | Authentication required | Authentication required | Authentication required |
 
-Account authorization has two layers: the filter chain requires `SCOPE_accounts.read`, then ownership is enforced against the verified JWT `sub`. For a single account, `AccountController` requires `sub` to equal the account's `customerId`. Both an unknown account ID and an account owned by another user produce **403**. For the account list, `AccountService.getAccountsForCustomer` returns only accounts whose `customerId` equals `sub`, sorted by `accountId`. The owner is never taken from a request parameter, and a subject with no accounts (or a token without `sub`) receives **200** with `[]`. `ADMIN` does not bypass ownership in either case.
+Account authorization has two layers. First, the filter chain requires `SCOPE_accounts.read`. Then ownership is enforced against the verified owner identity, `Authentication#getName()`. That is the JWT `sub` in the local and RSA profiles (the default principal claim) and the `customer_id` claim in the Keycloak profile (`JwtAuthenticationConverter.setPrincipalClaimName`). The descriptions of `sub` below apply to the local and RSA profiles. For a single account, `AccountController` requires `sub` to equal the account's `customerId`. Both an unknown account ID and an account owned by another user produce **403**. For the account list, `AccountService.getAccountsForCustomer` returns only accounts whose `customerId` equals `sub`, sorted by `accountId`. The owner is never taken from a request parameter, and a subject with no accounts (or a token without `sub`) receives **200** with `[]`. `ADMIN` does not bypass ownership in either case.
 
 The `/api/accounts/**` matcher in both filter chains also matches the bare `/api/accounts` path, so the list endpoint requires the same scope. Tests in every profile assert that an otherwise valid token without `accounts.read` receives **403** there.
 
@@ -332,6 +420,8 @@ RSA mode disables CSRF for this header-based bearer API; it does not authenticat
 
 The HMAC configuration retains default session behavior and CSRF protection, except that `/api/auth/token` is excluded from CSRF checks. A preserved `JSESSIONID` cookie is not a substitute for sending the bearer token.
 
+Keycloak mode follows the RSA settings: stateless, CSRF disabled for the bearer API, and `DispatcherType.ERROR` permitted.
+
 RSA mode permits `DispatcherType.ERROR` so error dispatches can render their original status without a second authentication failure. HMAC mode does not have that exemption: validation or request-body errors dispatched to `/error` can appear as **401** rather than the controller's original error status.
 
 ## Demo limitations and production direction
@@ -340,6 +430,14 @@ Neither custom token endpoint implements a standard OAuth2 grant or OIDC flow. T
 
 A production design should delegate authentication and token issuance to a trusted OAuth2/OIDC provider, such as Keycloak, Okta, or Microsoft Entra ID, or use a separately designed Spring Authorization Server deployment. Account Service would retain its resource-server and ownership checks, validate the trusted issuer and audience, and obtain verification keys through managed configuration/JWKS.
 
+The `keycloak` profile demonstrates that delegation locally. Its Keycloak setup is not production-ready:
+- `start-dev` over plain HTTP, with a disposable dev-file database;
+- synthetic demo passwords in the realm file;
+- bootstrap admin credentials from a local `docker/.env`, copied from the committed placeholder-only `docker/keycloak.env.template`; `docker/.env` is never committed and is excluded by `.gitignore` and from the Docker build context by `docker/Dockerfile.dockerignore`;
+- no production hostname, reverse proxy, or TLS configuration.
+
+Access tokens remain valid until expiry (300 seconds) even after logout, because Account Service does not introspect tokens. Refresh tokens are the client's concern. Key rotation relies on JWKS refetching for unknown key IDs.
+
 Other necessary production changes include HTTPS, managed signing secrets/keys and rotation, persistent user/account storage, secure credential provisioning, login abuse controls, and an explicit token lifecycle policy. Current Spring Security DEBUG logging is for local diagnostics and should be reviewed before deployment.
 
 ## Verification and local usage
@@ -347,5 +445,13 @@ Other necessary production changes include HTTPS, managed signing secrets/keys a
 JUnit 5 unit tests under the `controller` and `service` test packages exercise account lookup, ownership decisions, token claim construction, authentication failures, and response mapping without starting Spring. Mockito isolates collaborators; signed-token integration tests separately verify the security filter chain and cryptographic behavior.
 
 `TokenControllerTest` and `TokenControllerMvcTests` cover local token issuance and account access. `RsaAuthenticationTests` covers RSA login, claims, account/admin authorization, malformed login requests, and missing/invalid/expired tokens. `RsaProfileIsolationTests` checks RSA bean isolation when both profiles are active.
+
+Keycloak-mode tests do not need Docker or a running Keycloak. `TestJwksServer` (test utilities) serves a synthetic RSA public key over a loopback HTTP JWKS endpoint, and tests sign real RS256 tokens that the production, Boot-configured decoder verifies.
+- `KeycloakSecurityConfigTest` unit-tests the authority converter, the principal claim, and the `customer_id` validator.
+- `KeycloakAuthenticationTests` covers ownership by `customer_id` (including `sub`/username mismatches and attempted request-parameter or header overrides), `customer_id`, audience, issuer, timestamp, and signature failures (401), missing scope and role mapping (403), and admin behavior.
+- `KeycloakJwksUnavailableTests` checks the no-fallback behavior when the JWKS is unreachable.
+- `KeycloakProfileIsolationTests` covers `keycloak`, `local,keycloak`, `rsa,keycloak`, and `local,rsa,keycloak`.
+
+The realm import, PKCE login, and Docker networking were verified manually against a live Keycloak 26.8.2.
 
 See [README.md](../README.md) for IntelliJ profile setup, runnable HTTP Client requests, expected response codes, and Docker instructions.

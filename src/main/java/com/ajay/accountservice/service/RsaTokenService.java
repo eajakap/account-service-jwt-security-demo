@@ -15,7 +15,7 @@ import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.stereotype.Service;
 
 @Service
-@Profile("rsa")
+@Profile("rsa & !keycloak")
 public class RsaTokenService {
   private static final long TOKEN_TTL_SECONDS = 900;
   private final AuthenticationManager authenticationManager;

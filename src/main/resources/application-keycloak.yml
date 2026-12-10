@@ -1,0 +1,11 @@
+# Keycloak resource-server mode. Keycloak issues tokens; Account Service only validates them.
+# The issuer and audience are fixed. Only the JWK set location differs between environments:
+# host mode uses localhost:8180, and Docker Compose sets KEYCLOAK_JWK_SET_URI to keycloak:8080.
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8180/realms/account-demo
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/account-demo/protocol/openid-connect/certs}
+          audiences: account-service
