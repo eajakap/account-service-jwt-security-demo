@@ -289,7 +289,7 @@ sequenceDiagram
         Service-->>Controller: Accounts with customerId == sub, sorted by accountId
         Controller-->>Client: 200 JSON array (empty when the subject owns none)
     end
-    Note over Security,Service: Owner comes only from the verified sub; ADMIN receives only its own accounts
+    Note over Security,Service: Owner comes only from the verified sub.<br/>ADMIN receives only its own accounts
 ```
 
 ### Public and admin requests (RSA mode)
