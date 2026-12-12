@@ -3,7 +3,8 @@
 ## Purpose and documentation boundaries
 
 This tool-neutral process describes how AI assistance supports implementation,
-automated testing, and independent review while humans retain design and
+automated testing, independent review, security and deployment assessment, and
+documentation while humans retain design and
 delivery accountability. It can be followed with Claude, GitHub Copilot, or
 another assistant capable of reading the shared project guidance.
 
@@ -37,13 +38,22 @@ flowchart TD
     Skills --> Dev["spring-development"]
     Skills --> Review["secure-code-review"]
     Skills --> Test["spring-test-automation"]
+    Skills --> Security["security-assessment"]
+    Skills --> Deploy["deployment-readiness"]
+    Skills --> Docs["application-documentation"]
     Rules --> Roles["Shared roles: docs/agents"]
     Dev --> Claude["Claude Code"]
     Review --> Claude
     Test --> Claude
+    Security --> Claude
+    Deploy --> Claude
+    Docs --> Claude
     Dev --> Copilot["GitHub Copilot"]
     Review --> Copilot
     Test --> Copilot
+    Security --> Copilot
+    Deploy --> Copilot
+    Docs --> Copilot
     Roles --> Claude
     Roles --> Copilot
     Claude --> ClaudeAgents[".claude/agents: thin registrations"]
@@ -52,7 +62,8 @@ flowchart TD
 ```
 
 `CLAUDE.md` defines shared rules, `docs/DESIGN.md` explains application design,
-and `.claude/skills` defines how to perform development, review, and testing.
+and `.claude/skills` defines how to perform development, review, testing,
+security assessment, deployment-readiness assessment, and documentation.
 `docs/agents` defines who performs each job. Assistant-specific files route to
 these shared sources rather than implementing a second architecture.
 
@@ -72,6 +83,43 @@ security, maintainability, and regression risk.
 
 ### test-automation-engineer
 Responsible for creating and improving automated tests.
+
+### security-engineer
+Responsible for independent, read-only security, threat, abuse-case,
+configuration, and residual-risk assessment. Reports classified findings and
+leaves production fixes to spring-developer.
+
+### deployment-engineer
+Responsible for independent, read-only assessment of whether the artifact and
+deployment configuration are ready for a named environment (`LOCAL-DEMO`,
+`TEST`, or `PRODUCTION-CANDIDATE`). Reports blockers and warnings and leaves
+changes to the responsible agent.
+
+### user-guide-writer
+Responsible for synchronizing user, developer, and operator documentation with
+the validated application. Edits documentation only, derives every fact from
+code, configuration, tests, or verified results, and hands implementation,
+test, security, deployment, and code-quality discrepancies to the responsible
+agent.
+
+### Pipeline and hand-offs
+
+| Stage | Agent | Output |
+|---|---|---|
+| Implementation | `spring-developer` | Code, configuration, tests, directly affected docs |
+| Functional and regression verification | `test-automation-engineer` | Added tests, actual results |
+| Correctness and quality review | `code-reviewer` | Findings, no edits |
+| Security and risk assessment | `security-engineer` | `SECURITY ASSESSMENT`, no edits |
+| Deployment readiness | `deployment-engineer` | `DEPLOYMENT READINESS`, no edits |
+| Final documentation synchronization | `user-guide-writer` | Documentation changes, `DOCUMENTATION RESULT` |
+| Git review, commit, release decision | Human | Approval |
+
+Findings from any stage go back to the agent that owns the fix:
+implementation and configuration to `spring-developer`, tests to
+`test-automation-engineer`, documentation to `user-guide-writer`.
+`spring-developer` still updates documentation directly affected by its own
+change; `user-guide-writer` runs once behavior has stabilized to synchronize
+and audit documentation across the project.
 
 
 ## Define the Scope First
@@ -167,6 +215,40 @@ To verify fixes after implementation:
 > covered by regression tests. Check for newly introduced issues. Report
 > unresolved findings without modifying files.
 
+### 4. Security Assessment
+
+Before release, or after changes to authentication, authorization, secrets, or
+deployment configuration:
+
+> Use the security-engineer agent to assess [scope] for the [environment]
+> environment. Cover authentication, authorization, OAuth 2.0/OIDC/JWT,
+> sessions and CSRF, secrets, configuration, container exposure, dependencies,
+> and abuse cases. Report classified findings with evidence and the final
+> security verdict. Do not modify files.
+
+To verify remediation:
+
+> Use the security-engineer agent to verify that findings [IDs] are resolved,
+> using the verification steps recorded in each finding. Report residual risk
+> without modifying files.
+
+### 5. Deployment Readiness
+
+> Use the deployment-engineer agent to assess deployment readiness of the
+> current build and configuration for [LOCAL-DEMO | TEST | PRODUCTION-CANDIDATE].
+> Report blockers, warnings, required manual steps, and the checks actually
+> run. Do not modify files or touch existing containers.
+
+### 6. Documentation Synchronization
+
+After behavior and assessments have stabilized:
+
+> Use the user-guide-writer agent to synchronize README.md, docs/DESIGN.md,
+> and docs/Keycloak-User-Guide.md with the current implementation, tests, and
+> verified assessment results for [scope]. Document variables by name only.
+> Report drift corrected, discrepancies handed off, and the documentation
+> result. Edit documentation only.
+
 ## Coordination and Completion
 
 - Finish implementation before test-automation edits begin; avoid simultaneous
@@ -174,6 +256,9 @@ To verify fixes after implementation:
 - Start the independent review after implementation and testing stop changing.
   If files change during review, identify and review the updated scope.
 - Give findings stable IDs so fixes and follow-up reviews can reference them.
+- Security and deployment assessments are read-only. Send confirmed security
+  and deployment findings to spring-developer (or test-automation-engineer for
+  missing tests), then ask the assessing agent to verify the fix.
 - Send confirmed findings back to the developer, then request another review
   of the fixes and regression tests.
 - Require human review of requirements, authorization decisions, test
@@ -201,6 +286,12 @@ Automated testing
 AI code review
   |
 Findings? -> Developer fixes -> Tests -> Reviewer verifies fixes
+  |
+Security assessment and deployment readiness (when in scope)
+  |
+Findings? -> Developer fixes -> Tests -> Assessor verifies fixes
+  |
+Documentation synchronization (user-guide-writer)
   |
 Human review
   |

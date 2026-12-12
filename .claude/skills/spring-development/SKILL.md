@@ -55,11 +55,19 @@ Then run the required implementation verification:
 mvn clean verify
 ```
 
-For Docker configuration changes, also run:
+For Docker or Compose configuration changes, validate both the base
+configuration and the merged Keycloak configuration:
 
 ```powershell
-docker compose -f docker\compose.yaml config --quiet
+docker compose --env-file docker/.env -f docker/compose.yaml config --quiet
+docker compose --env-file docker/.env -f docker/compose.yaml -f docker/compose.keycloak.yaml config --quiet
 ```
+
+Both require `docker/.env` (copied from `docker/keycloak.env.template`); if it
+is missing, report that the validation could not run instead of creating it
+with real values. Keep `--quiet`: without it, `config` prints the merged
+configuration with `docker/.env` values substituted, including secrets. To
+inspect specific settings such as port bindings, extract only those fields.
 
 Do not disable tests or weaken security to make verification pass. Report
 failures, unavailable tooling, and unverified behavior explicitly.

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This guide explains how to run and test the Account Service `keycloak` profile with Keycloak 26.8.2 in Docker. It covers setup, Docker startup, the imported realm, IntelliJ HTTP Client OAuth 2.0 + PKCE testing, expected authorization behavior, shutdown, and troubleshooting.
+This guide explains how to run and test the Account Service `keycloak` profile with Keycloak 26.8.2 in Docker. It covers setup, Docker startup, the imported realm, IntelliJ HTTP Client OAuth 2.0 + PKCE testing, expected authorization behavior, OpenID Connect browser login and logout, shutdown, and troubleshooting.
 
 > **Development only:** this setup uses Keycloak `start-dev`, HTTP, synthetic demo accounts, and local Docker configuration. It is not a production deployment model.
 
@@ -19,6 +19,12 @@ Copy-Item docker\keycloak.env.template docker\.env
 ```
 
 Edit `docker/.env` and replace the placeholders with synthetic local-only Keycloak bootstrap values. Never commit this file.
+
+If `docker/.env` already exists from an earlier version, add the OIDC browser-login client secret to it. Use a long random local-only value, for example from `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`:
+
+```text
+KEYCLOAK_WEB_CLIENT_SECRET=<long-random-local-only-value>
+```
 
 Verify that Git ignores it:
 
@@ -175,7 +181,7 @@ Run these commands from the Account Service project root unless noted otherwise.
 
 ## Architecture
 
-In `keycloak` mode, Keycloak is the external OAuth2/OpenID Connect authorization server and Account Service is the resource server.
+In `keycloak` mode, Keycloak is the external OAuth2/OpenID Connect authorization server. Account Service is the resource server for `/api/**`. It is also an OpenID Connect client for browser login (`/oauth2/**`, `/login/**`, `/profile`, `/logout`); see [10. Test OIDC browser login](#10-test-oidc-browser-login).
 
 1. A user authenticates with Keycloak.
 2. Keycloak issues an RS256 access token.
@@ -185,6 +191,17 @@ In `keycloak` mode, Keycloak is the external OAuth2/OpenID Connect authorization
 6. Account ownership is based on the verified `customer_id` principal.
 
 The Keycloak profile takes precedence over the existing RSA and local demo profiles.
+
+### Network exposure (LOCAL-DEMO)
+
+Compose publishes both services on the loopback interface only, intentionally for this local demo:
+
+| Service | Host binding | Browser / host URL | URL inside the Compose network |
+|---|---|---|---|
+| Account Service | `127.0.0.1:8080` | `http://localhost:8080` | `http://account-service:8080` |
+| Keycloak | `127.0.0.1:8180` | `http://localhost:8180` | `http://keycloak:8080` |
+
+Keep using the `localhost` URLs in the browser and on the host. Other machines cannot reach either service, including the Keycloak admin console, through these published ports. Inside the Compose network, Account Service uses `http://keycloak:8080` for the back-channel calls (JWKS, token, userinfo). Port-binding changes take effect only when containers are recreated (`down`, then `up`).
 
 ## Project files
 
@@ -370,6 +387,21 @@ Verify:
 - required built-in scopes used by the realm are present
 
 Keeping `accounts.read` optional allows a valid token without that scope to reach Account Service and receive `403` for insufficient authorization while retaining the API audience.
+
+### OIDC browser-login client
+
+Under **Clients**, open `account-service-web` and verify:
+
+- client authentication **on** (confidential), authenticator `Client Id and Secret`
+- **Credentials** tab: the secret equals `KEYCLOAK_WEB_CLIENT_SECRET` from `docker/.env` (imported from the `${KEYCLOAK_WEB_CLIENT_SECRET}` placeholder). Compare it only locally; do not copy it into tickets or chat
+- standard flow on; implicit, direct access grants, service accounts, and device grant off
+- PKCE required, method `S256` (**Advanced** tab)
+- valid redirect URI exactly `http://localhost:8080/login/oauth2/code/keycloak`
+- valid post-logout redirect URI exactly `http://localhost:8080/login`
+- web origins empty
+- default client scopes `basic`, `profile`, `email`, `acr`, without `account-service`, so this client's tokens cannot call `/api/**`
+
+All of these come from the realm import. No manual Keycloak change is needed unless you create the client by hand in a Keycloak instance that did not import this realm. In that case, apply the same settings and paste the client secret from the **Credentials** tab into `KEYCLOAK_WEB_CLIENT_SECRET`.
 
 ## 5. Start Account Service in Docker
 
@@ -579,7 +611,78 @@ docker ps
 
 Unrelated containers belong to other Docker/Compose projects and are not removed by this command.
 
+## 10. Test OIDC browser login
+
+This tests Account Service as an **OpenID Connect client**: Authorization Code + PKCE through the confidential client `account-service-web`. It uses a real browser and needs no HTTP Client token configuration.
+
+Start the environment as in the Quick Start, or run Keycloak in Docker and Account Service on the host. For a host run, set the same secret in the run configuration's environment, for example in PowerShell:
+
+```powershell
+$env:KEYCLOAK_WEB_CLIENT_SECRET = "<same value as in docker/.env>"
+mvn spring-boot:run "-Dspring-boot.run.profiles=keycloak"
+```
+
+Use `http://localhost:8080`, not `http://127.0.0.1:8080`, so the redirect URI matches Keycloak's exact registration. A private/incognito window avoids reusing an earlier Keycloak session.
+
+1. Open `http://localhost:8080/profile`. Expected: the browser goes to `/oauth2/authorization/keycloak` and then to the Keycloak sign-in page for `account-demo`. Before signing in, the address bar shows `response_type=code`, `client_id=account-service-web`, `scope=openid profile email`, `state`, `nonce`, `code_challenge`, and `code_challenge_method=S256`.
+2. Sign in as `ajay` / `ajay-local-demo-only`. Expected: Keycloak redirects to `/login/oauth2/code/keycloak?code=...&state=...`, Account Service exchanges the code on the back channel, and the browser ends on `/profile` with:
+
+   ```json
+   {"subject":"<Keycloak user UUID>","preferredUsername":"ajay","email":"ajay@example.test","givenName":"Ajay","familyName":"Demo"}
+   ```
+
+   The response contains no ID, access, or refresh token.
+3. In the same browser, open `http://localhost:8080/api/accounts`. Expected: **401**. The login session is not a Bearer token, and the REST API stays stateless.
+4. Open `http://localhost:8080/logout` and click **Log Out**. Expected: Account Service ends its session and redirects to Keycloak's end-session endpoint with `id_token_hint`. Keycloak ends the SSO session and returns to `http://localhost:8080/login`.
+5. Open `http://localhost:8080/profile` again. Expected: Keycloak asks for credentials again, which shows that both sessions ended.
+6. Optional: repeat with `john` / `john-local-demo-only` and check that `/profile` shows John.
+
+The REST API tests in sections 7 and 8 are unaffected. They still use `account-service-cli` tokens with the `Bearer` scheme.
+
+The browser login is also covered by automated tests that need no Docker (`KeycloakOidcLoginTests`):
+
+```powershell
+mvn "-Dtest=KeycloakOidcLoginTests" test
+```
+
 ## Troubleshooting
+
+### Compose or Account Service says `KEYCLOAK_WEB_CLIENT_SECRET` is missing
+
+Add `KEYCLOAK_WEB_CLIENT_SECRET=<long-random-local-only-value>` to `docker/.env` (see `docker/keycloak.env.template`). For a host run, also set it in the run configuration environment. The `keycloak` profile does not start without it.
+
+### Browser login ends on `/login?error`
+
+The authorization code exchange or ID token validation failed. Check, in order:
+
+- **Secret mismatch.** Keycloak imports the secret only when it creates the realm, so a realm imported before you set or changed `KEYCLOAK_WEB_CLIENT_SECRET` keeps the old value. Run `down` and then `up` to re-import, or compare the **Credentials** tab with `docker/.env`. Keycloak logs show `invalid_client_credentials`.
+- **Clock skew** between the host and Docker. The ID token `exp` and `iat` are validated.
+- **Unreachable back channel.** In Docker, Account Service must reach `keycloak:8080`. On the host, it must reach `localhost:8180`.
+
+The default Spring Security DEBUG level does not log OIDC login failures. To see the OAuth2 error code (for example `[invalid_grant]` or `[invalid_id_token]`), temporarily raise the login filter to TRACE for a host run (PowerShell):
+
+```powershell
+mvn spring-boot:run "-Dspring-boot.run.profiles=keycloak" "-Dspring-boot.run.jvmArguments=-Dlogging.level.org.springframework.security.oauth2.client.web.OAuth2LoginAuthenticationFilter=TRACE"
+```
+
+The log then shows `Failed to process authentication request` followed by the exception and its error code. Remove the setting afterwards, and do not share logs that contain user details or token values.
+
+### Keycloak shows "Invalid parameter: redirect_uri"
+
+The browser used a different origin from `http://localhost:8080`, for example `127.0.0.1` or another port. Use `http://localhost:8080`, or deliberately add the exact URI to the client and update the documentation.
+
+### Logout shows "Invalid redirect uri" in Keycloak
+
+The post-logout redirect URI must be exactly `http://localhost:8080/login` in the client's **Valid post logout redirect URIs**.
+
+### Keycloak returns "Cookie not found" or 400 when signing in
+
+Keycloak's session cookies are `Secure`. Browsers send them to `http://localhost` because it counts as a secure context; scripted clients or other hostnames may not. Use a normal browser at `http://localhost:...`.
+
+### `/profile` keeps redirecting to Keycloak after a Bearer token was sent
+
+This is expected. `/profile` is a browser-login endpoint and ignores Bearer tokens; `/api/**` is the Bearer-token API.
+
 
 ### Keycloak container does not become healthy
 
@@ -704,7 +807,10 @@ An unrelated container belongs to a different Docker/Compose workflow. Stop only
 - The committed realm uses synthetic development accounts/passwords only.
 - Do not paste complete access tokens into tickets, documentation, chat, or online decoding tools.
 - Keycloak `start-dev` and HTTP are for local development, not production deployment.
-- Preserve the fixed issuer/audience trust boundary and change only the JWKS location between host and Docker execution.
+- Compose publishes Account Service on `127.0.0.1:8080` and Keycloak on `127.0.0.1:8180` only, intentionally for LOCAL-DEMO; other machines cannot reach them through these ports, including the Keycloak admin console. See [Network exposure](#network-exposure-local-demo).
+- Account Service logs Spring Security at DEBUG, except the redirect logger, which stays at INFO so the OIDC logout redirect (which carries the ID token) is never logged. DEBUG output still contains signed-in users' identity claims; do not share it.
+- Preserve the fixed issuer/audience trust boundary. Between host and Docker execution, change only the back-channel endpoints (JWKS, token, userinfo).
+- `KEYCLOAK_WEB_CLIENT_SECRET` lives only in `docker/.env` or the local run environment. The realm file contains only the `${KEYCLOAK_WEB_CLIENT_SECRET}` placeholder.
 
 ## Reference behavior
 

@@ -3,7 +3,9 @@
 ## Project
 
 Account Service is a Java 17 Spring Boot REST application demonstrating
-Spring Security and JWT-based authentication and authorization.
+Spring Security and JWT-based authentication and authorization, including
+Keycloak-issued access tokens and OpenID Connect browser login in the
+`keycloak` profile.
 
 Resolve paths and run project commands from `account-service`, not the parent
 Git repository. Before making substantial changes, read:
@@ -23,6 +25,8 @@ when conventions change and keep this summary aligned.
 - Spring Boot 3.2
 - Spring Security
 - OAuth2 Resource Server
+- OAuth2 Client (OIDC browser login, `keycloak` profile)
+- Keycloak (local Docker demo)
 - JWT
 - JUnit 5
 - Mockito
@@ -57,7 +61,10 @@ In particular:
   values in AI prompts or shared diagnostics.
 - Preserve JWT signature, expiration, and configured issuer/audience validation.
 - Preserve account scope and ownership checks.
-- Preserve RSA and local profile isolation.
+- Preserve profile isolation (`keycloak` > `rsa` > `local`).
+- In `keycloak` mode, keep the OIDC browser-login chain separate from the
+  stateless Bearer API: a browser session never authenticates `/api/**`, and
+  `/profile` never returns tokens.
 - `ADMIN` must not bypass account scope or ownership checks. Treat any requested
   change to that policy as an explicit authorization design change.
 

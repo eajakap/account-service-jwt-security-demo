@@ -13,11 +13,13 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:?Set KEYCLOAK_ADMIN_USERNAME in docker/.env}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in docker/.env}
+      # Substituted into the realm import as the account-service-web client secret (OIDC browser login).
+      KEYCLOAK_WEB_CLIENT_SECRET: ${KEYCLOAK_WEB_CLIENT_SECRET:?Set KEYCLOAK_WEB_CLIENT_SECRET in docker/.env}
       # Fixed frontend URL: token iss is http://localhost:8180/realms/account-demo in every mode.
       KC_HOSTNAME: http://localhost:8180
       KC_HEALTH_ENABLED: "true"
     ports:
-      - "8180:8080"
+      - "127.0.0.1:8180:8080" # loopback only: not reachable from other hosts
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
     healthcheck:
@@ -40,6 +42,11 @@ services:
       SPRING_PROFILES_ACTIVE: keycloak
       # Same issuer as host mode; only the JWK set is fetched over the Compose network.
       KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/account-demo/protocol/openid-connect/certs
+      # OIDC browser login: back-channel calls also use the Compose network; the browser-facing
+      # authorization and logout endpoints stay on localhost:8180.
+      KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/account-demo/protocol/openid-connect/token
+      KEYCLOAK_USER_INFO_URI: http://keycloak:8080/realms/account-demo/protocol/openid-connect/userinfo
+      KEYCLOAK_WEB_CLIENT_SECRET: ${KEYCLOAK_WEB_CLIENT_SECRET:?Set KEYCLOAK_WEB_CLIENT_SECRET in docker/.env}
     depends_on:
       keycloak:
         condition: service_healthy

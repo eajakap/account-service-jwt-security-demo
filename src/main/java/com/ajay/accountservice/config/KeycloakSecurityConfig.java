@@ -11,6 +11,7 @@ import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -32,6 +33,9 @@ import org.springframework.security.web.SecurityFilterChain;
  * (JWK set URI, issuer, and audience). This class adds the required-{@code exp} and
  * {@code customer_id} validators, which Boot applies to that decoder only, and maps the verified
  * {@code customer_id} claim to the authentication name used for account ownership.
+ *
+ * <p>Its stateless Bearer-token chain handles every request not matched by the OIDC browser-login
+ * chain in {@link KeycloakOidcLoginConfig}, which is ordered first.
  */
 @Configuration
 @Profile("keycloak")
@@ -41,6 +45,7 @@ public class KeycloakSecurityConfig {
   private static final Pattern CUSTOMER_ID_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
   @Bean
+  @Order(2)
   SecurityFilterChain securityFilterChain(
       HttpSecurity http,
       Converter<Jwt, AbstractAuthenticationToken> jwtAuthenticationConverter) throws Exception {

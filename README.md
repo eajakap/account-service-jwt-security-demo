@@ -7,7 +7,9 @@ See [DESIGN.md](docs/DESIGN.md) for architecture, authentication flows, profile 
 ## AI-assisted development
 
 See the [AI development workflow](docs/workflows/AI-DEVELOPMENT-WORKFLOW.md) for the
-tool-neutral implementation, testing, AI/human review, and delivery process.
+tool-neutral process: implementation, automated testing, code review, security
+assessment, deployment readiness, documentation synchronization, and human
+review and delivery.
 [Copilot workflow](docs/workflows/COPILOT-WORKFLOW.md) and
 [Claude workflow](docs/workflows/CLAUDE-WORKFLOW.md).
 Copilot configuration is stored inside `account-service/.github`. See the
@@ -19,6 +21,8 @@ Copilot workflow for discovery limitations in the parent Git repository.
 - Object-level authorization: the verified owner identity must match the account's `customerId`
   (JWT `sub` in the `local`/`rsa` profiles, the `customer_id` claim in the `keycloak` profile)
 - OAuth2 resource server for access tokens issued by a local Keycloak realm (`keycloak` profile)
+- OpenID Connect browser login (Authorization Code + PKCE, ID token, logout) through the same
+  Keycloak realm, kept separate from the Bearer-token API (`keycloak` profile, `GET /profile`)
 - Dockerized Spring Boot service
 
 ## Sample accounts
@@ -177,7 +181,7 @@ With the `keycloak` profile, Keycloak authenticates users and issues access toke
 
 ### Start Keycloak
 
-1. Copy `docker\keycloak.env.template` to `docker\.env` and replace the placeholders with local-only admin credentials:
+1. Copy `docker\keycloak.env.template` to `docker\.env` and replace the placeholders with local-only admin credentials and a long random `KEYCLOAK_WEB_CLIENT_SECRET` (the OIDC browser-login client secret; see [OIDC browser login](#oidc-browser-login-keycloak-profile)):
 
        Copy-Item docker\keycloak.env.template docker\.env
 
@@ -188,7 +192,7 @@ With the `keycloak` profile, Keycloak authenticates users and issues access toke
 
        docker compose -f docker\compose.yaml -f docker\compose.keycloak.yaml up -d keycloak
 
-3. Run Account Service on the host with **Active profiles** `keycloak` (or `mvn spring-boot:run "-Dspring-boot.run.profiles=keycloak"`).
+3. Run Account Service on the host with **Active profiles** `keycloak` (or `mvn spring-boot:run "-Dspring-boot.run.profiles=keycloak"`). The `keycloak` profile requires the environment variable `KEYCLOAK_WEB_CLIENT_SECRET`, set to the same value as in `docker\.env`; without it, startup fails with `Could not resolve placeholder 'KEYCLOAK_WEB_CLIENT_SECRET'`.
 
 To run both in Docker instead, use `docker compose -f docker\compose.yaml -f docker\compose.keycloak.yaml up --build`. Account Service then fetches signing keys from `http://keycloak:8080` while still expecting the same issuer. Stop with `docker compose -f docker\compose.yaml -f docker\compose.keycloak.yaml down`. The plain `docker\compose.yaml` workflow is unchanged and still uses `local`.
 
@@ -207,6 +211,7 @@ To run both in Docker instead, use `docker compose -f docker\compose.yaml -f doc
 |---|---|
 | Realm | `account-demo` (access tokens live 300 seconds) |
 | Client | `account-service-cli`: public, Authorization Code + PKCE (S256) only; password, implicit, client-credentials, and device grants are disabled |
+| Client | `account-service-web`: confidential OIDC browser-login client for Account Service itself; see [OIDC browser login](#oidc-browser-login-keycloak-profile) |
 | Redirect URI | exactly `http://127.0.0.1:8765/callback` (no wildcards) |
 | Optional scope | `accounts.read`: request it to receive `SCOPE_accounts.read` |
 | Default scope `account-service` | adds `aud: account-service` and the `customer_id` claim, independent of `accounts.read` |
@@ -279,6 +284,39 @@ A verified access token for `ajay` looks like this (values abbreviated):
 
 If Keycloak's JWKS endpoint cannot be reached, tokens cannot be verified and there is no fallback to HMAC or RSA validation. In live testing, a request with a fresh Account Service (no cached keys) returned **500**. An already running instance continued to accept unexpired tokens signed with keys it had already cached.
 
+## OIDC browser login (keycloak profile)
+
+The `keycloak` profile also makes Account Service an **OpenID Connect client**, with Spring Security `oauth2Login`, so a person can sign in with a browser. This is separate from the resource-server role:
+
+| | OAuth2 resource server | OIDC client (browser login) |
+|---|---|---|
+| Paths | `/api/**` and everything not listed on the right | `/oauth2/**`, `/login/**`, `/profile`, `/logout` |
+| Credential | `Authorization: Bearer <access token>` on every request | HTTP session cookie, created after the login flow |
+| Keycloak client | `account-service-cli` (public, PKCE), used by HTTP Client | `account-service-web` (confidential + PKCE), used by Account Service |
+| Token used | Access token (`aud=account-service`, `customer_id`) | ID token (identity) |
+| Session / CSRF | Stateless; CSRF disabled | Session; CSRF enabled (logout is a POST) |
+
+A browser session never authenticates `/api/**` (still **401** without a Bearer token), and a Bearer token never authenticates `/profile`.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /profile` | Signed-in user's `subject`, `preferredUsername`, `email`, `givenName`, `familyName`. Unauthenticated → **302** into the login flow. Never returns tokens |
+| `GET /oauth2/authorization/keycloak` | Starts Authorization Code + PKCE (S256) with `state` and `nonce` (Spring Security) |
+| `GET /login/oauth2/code/keycloak` | Redirect URI: Keycloak returns the code; Spring exchanges it and validates the ID token |
+| `GET /login` | Spring's default login page (link to Keycloak); also the post-logout landing page |
+| `GET /logout` → `POST /logout` | Confirmation page with CSRF token; the POST ends the local session and redirects to Keycloak's end-session endpoint with `id_token_hint`, which returns to `/login` |
+
+Environment variables (keycloak profile):
+
+| Variable | Required | Host default | Docker value (`compose.keycloak.yaml`) |
+|---|---|---|---|
+| `KEYCLOAK_WEB_CLIENT_SECRET` | **Yes**, in `docker\.env` and in the host run configuration | none | from `docker\.env` (Keycloak imports the same value into the realm) |
+| `KEYCLOAK_JWK_SET_URI` | No | `http://localhost:8180/.../certs` | `http://keycloak:8080/.../certs` |
+| `KEYCLOAK_TOKEN_URI` | No | `http://localhost:8180/.../token` | `http://keycloak:8080/.../token` |
+| `KEYCLOAK_USER_INFO_URI` | No | `http://localhost:8180/.../userinfo` | `http://keycloak:8080/.../userinfo` |
+
+Try it: start the Keycloak environment as above, open `http://localhost:8080/profile` in a browser, and sign in as `ajay` / `ajay-local-demo-only`. Use `http://localhost:8080`, not `127.0.0.1`: the registered redirect URI is exact. Then open `http://localhost:8080/logout` and confirm. Step-by-step checks, the Keycloak client settings, and troubleshooting are in the [Keycloak User Guide](docs/Keycloak-User-Guide.md#10-test-oidc-browser-login); the design is in [DESIGN.md](docs/DESIGN.md#oidc-browser-login-oauth2-client).
+
 ## APIs to test by profile
 
 Set **Run > Edit Configurations > Active profiles** in IntelliJ and restart when switching modes.
@@ -290,7 +328,7 @@ Set **Run > Edit Configurations > Active profiles** in IntelliJ and restart when
 | `local,rsa` | RSA takes precedence | `POST /auth/login` |
 | `keycloak` (alone or with `local` and/or `rsa`) | Keycloak RS256 via JWKS | None in Account Service; Keycloak issues tokens (PKCE) |
 
-With both `local` and `rsa` active, `application-local.yml` still loads, but the HMAC security configuration and local token controller/service are disabled. The two authentication modes do not run together. Precedence is `keycloak` > `rsa` > `local`: any combination that includes `keycloak` activates only Keycloak resource-server security and disables HMAC validation, the RSA login, and the local token endpoint.
+With both `local` and `rsa` active, `application-local.yml` still loads, but the HMAC security configuration and local token controller/service are disabled. The two authentication modes do not run together. Precedence is `keycloak` > `rsa` > `local`: any combination that includes `keycloak` activates only Keycloak security (the resource-server chain for the API plus the OIDC browser-login chain) and disables HMAC validation, the RSA login, and the local token endpoint.
 
 ### Local profile: HMAC JWT
 
@@ -336,8 +374,13 @@ The RSA demo does not provision `john`. The `admin` user can access `/api/admin`
 | `GET /api/admin` | Keycloak token for `ajay` / `admin` | 403 / 200 |
 | Any account endpoint | Token without a valid `customer_id`, wrong issuer/audience, bad signature, or expired | 401 |
 | `POST /api/auth/token`, `POST /auth/login` | Any | Denied (401 without a token, 403 with one) |
+| `GET /profile` | Browser without a session / with a Bearer token only | 302 to the OIDC login flow |
+| `GET /profile` | Browser after Keycloak login | 200 + identity claims (no tokens) |
+| `GET /api/accounts` | Browser session cookie only (no Bearer token) | 401 |
+| `GET /logout` | Browser session | 200 + logout confirmation form (session kept) |
+| `POST /logout` | Browser session without / with the form's CSRF token | 403 / 302 to Keycloak end-session, then back to `/login` |
 
-In both modes, send token/login bodies as `Content-Type: application/json`, then use the returned `accessToken` in the `Authorization` header with the `Bearer` scheme for protected requests. Missing, invalid, or expired tokens return **401** on account endpoints; a valid token without account scope returns **403**, as does a single-account request for an account the subject does not own. The account list never returns 403 for ownership: it contains only the subject's accounts, possibly none. Tokens from one mode cannot be used in the other, and restarting RSA mode invalidates previously issued RSA tokens.
+In the local and RSA modes, send token/login bodies as `Content-Type: application/json`, then use the returned `accessToken` in the `Authorization` header with the `Bearer` scheme for protected requests. Missing, invalid, or expired tokens return **401** on account endpoints; a valid token without account scope returns **403**, as does a single-account request for an account the subject does not own. The account list never returns 403 for ownership: it contains only the subject's accounts, possibly none. Tokens from one mode cannot be used in the other, and restarting RSA mode invalidates previously issued RSA tokens.
 
 ## Docker
 From the project root:
@@ -349,6 +392,8 @@ Docker Compose enables the `local` profile. Once started, use the same HTTP Clie
 Health check:
 
     curl http://localhost:8080/actuator/health
+
+Compose publishes host ports on the loopback interface only: Account Service at `127.0.0.1:8080` and, with the Keycloak override, Keycloak at `127.0.0.1:8180`. Both are reachable from this machine as `http://localhost:8080` and `http://localhost:8180`, but not from other machines. Inside the Compose network, Account Service reaches Keycloak at `http://keycloak:8080`; browsers always use the `localhost` URLs. Running containers keep their port bindings until they are recreated with `down` and `up`.
 
 Stop:
 
@@ -362,6 +407,9 @@ The included HMAC JWT secret is ONLY for a local interview/demo environment. The
 The `keycloak` profile shows that direction, but its setup is for local development only:
 - Keycloak runs in `start-dev` mode over plain HTTP, with a disposable dev-file database. Realm changes are lost on `down`, and the realm is re-imported on the next start.
 - The realm file contains synthetic, local-demo-only user passwords. Admin credentials come from the gitignored `docker\.env`.
+- OIDC browser logout ends the Account Service session and the Keycloak SSO session. There is no back-channel logout: signing out elsewhere in Keycloak does not end an existing Account Service session until it expires.
 - Access tokens are self-contained JWTs. Logging out does not revoke an issued access token; it remains valid until it expires (300 seconds). Refresh tokens are handled only by the client, and Account Service does no token introspection.
 - Keycloak rotates and publishes keys through JWKS. Account Service caches keys and refetches when it sees an unknown key ID.
+- Compose binds the Account Service and Keycloak host ports to `127.0.0.1`, so the Keycloak admin console and the API are not reachable from other machines.
+- Spring Security logs at DEBUG for local diagnostics. Its redirect logger (`DefaultRedirectStrategy`) is held at INFO because the OIDC logout redirect carries the ID token, so no token is written to the log. DEBUG output still includes signed-in users' identity claims, such as email; use INFO or above outside a local demo.
 - Production would need TLS, a production database, `start` instead of `start-dev`, a proper hostname and reverse-proxy configuration, managed admin credentials, and reviewed client and redirect settings.

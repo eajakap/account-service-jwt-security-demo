@@ -4,7 +4,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080" # loopback only: not reachable from other hosts
     environment:
       SPRING_PROFILES_ACTIVE: local
       JWT_SECRET: "01234567890123456789012345678901"

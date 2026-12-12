@@ -38,6 +38,7 @@ class KeycloakJwksUnavailableTests {
   @DynamicPropertySource
   static void unreachableJwkSetUri(DynamicPropertyRegistry registry) {
     registry.add(TestJwksServer.JWK_SET_URI_PROPERTY, TestJwksServer::unavailableJwkSetUri);
+    registry.add(TestJwksServer.OIDC_CLIENT_SECRET_PROPERTY, () -> TestJwksServer.SYNTHETIC_OIDC_CLIENT_SECRET);
   }
 
   @Test

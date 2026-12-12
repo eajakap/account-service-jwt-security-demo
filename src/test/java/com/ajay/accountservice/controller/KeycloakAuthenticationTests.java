@@ -51,6 +51,7 @@ class KeycloakAuthenticationTests {
   @DynamicPropertySource
   static void jwkSetUri(DynamicPropertyRegistry registry) {
     registry.add(TestJwksServer.JWK_SET_URI_PROPERTY, JWKS::jwkSetUri);
+    registry.add(TestJwksServer.OIDC_CLIENT_SECRET_PROPERTY, () -> TestJwksServer.SYNTHETIC_OIDC_CLIENT_SECRET);
   }
 
   @Test

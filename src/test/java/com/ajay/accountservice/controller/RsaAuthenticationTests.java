@@ -27,6 +27,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
@@ -272,6 +273,13 @@ class RsaProfileIsolationTests {
     assertThat(context.getBeansOfType(JwtDecoder.class)).hasSize(1);
     assertThat(context.getBeansOfType(TokenController.class)).isEmpty();
     assertThat(context.getBeansOfType(TokenService.class)).isEmpty();
+    assertThat(context.getBeansOfType(ClientRegistrationRepository.class)).isEmpty();
+  }
+
+  @Test
+  void oidcBrowserLoginExistsOnlyInKeycloakMode() throws Exception {
+    mockMvc.perform(get("/oauth2/authorization/keycloak")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/profile")).andExpect(status().isUnauthorized());
   }
 
   @Test

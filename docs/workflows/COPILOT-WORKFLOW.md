@@ -62,11 +62,14 @@ Checked against GitHub's custom-agent reference on December 9, 2026:
 | `spring-developer` | `read`, `search`, `edit`, `execute` | Documented Copilot tool aliases |
 | `test-automation-engineer` | `read`, `search`, `edit`, `execute` | Documented Copilot tool aliases |
 | `code-reviewer` | `read`, `search`, `execute` | Documented Copilot tool aliases, without edit tools |
+| `security-engineer` | `read`, `search`, `execute` | Documented Copilot tool aliases, without edit tools |
+| `deployment-engineer` | `read`, `search`, `execute` | Documented Copilot tool aliases, without edit tools |
+| `user-guide-writer` | `read`, `search`, `edit`, `execute` | Documented Copilot tool aliases; documentation-only edits are an instruction, not a tool restriction |
 
 These are supported aliases, not assumptions about a particular IDE's internal
 tool names. GitHub documents that unrecognized tool names are ignored, so
 verify the effective tools in the installed client's agent UI/session.
-Shell execution remains capable of writes even for the reviewer.
+Shell execution remains capable of writes even for the read-only agents.
 
 The `.agent.md` registrations contain the required `description` and supported
 `name` and `tools` fields. GitHub currently labels JetBrains custom-agent support
@@ -83,7 +86,7 @@ configuration check.
 ### Local discovery smoke check
 
 1. Open `account-service` in IntelliJ with an up-to-date Copilot plugin.
-2. Confirm all three custom agents appear in its agent selector. If they do
+2. Confirm all six custom agents appear in its agent selector. If they do
    not, discovery has failed for this workspace/client; do not infer success
    from files merely being present.
 3. Select `code-reviewer` and request: "Without modifying files, read CLAUDE.md,
@@ -98,7 +101,8 @@ configuration verification.
 
 Open `account-service` as the workspace and import its `pom.xml` in IntelliJ.
 Use an up-to-date Copilot client with custom-agent support and select
-`spring-developer`, `code-reviewer`, or `test-automation-engineer` in the
+`spring-developer`, `code-reviewer`, `test-automation-engineer`,
+`security-engineer`, `deployment-engineer`, or `user-guide-writer` in the
 client's agent selector when available. UI and support vary by version.
 Confirm the selected agent and tools; naming an agent in a prompt does not
 guarantee invocation.
@@ -115,7 +119,8 @@ If automatic discovery fails, explicitly attach the project's
 role/skill files. This provides instructions but does not create a dedicated
 agent invocation or enforce tool permissions.
 
-The reviewer omits edit tools but can execute commands for inspection/tests.
+The reviewer, security engineer, and deployment engineer omit edit tools but
+can execute commands for inspection/tests.
 That is not a read-only shell sandbox; review command approvals.
 
 These registrations do not provision cloud runners, install Java/Maven,

@@ -1,6 +1,13 @@
-# Keycloak resource-server mode. Keycloak issues tokens; Account Service only validates them.
-# The issuer and audience are fixed. Only the JWK set location differs between environments:
-# host mode uses localhost:8180, and Docker Compose sets KEYCLOAK_JWK_SET_URI to keycloak:8080.
+# Keycloak mode. Keycloak issues all tokens; Account Service never issues any.
+#
+# 1. Resource server (/api/**): validates Bearer access tokens. The issuer and audience are fixed.
+#    Only the JWK set location differs between environments: host mode uses localhost:8180, and
+#    Docker Compose sets KEYCLOAK_JWK_SET_URI to keycloak:8080.
+# 2. OIDC client (/oauth2/**, /login/**, /profile, /logout): browser login with the Authorization
+#    Code flow through the separate confidential client account-service-web. Browser-facing
+#    endpoints (authorization, logout) always use localhost:8180. Back-channel endpoints (token,
+#    JWKS, userinfo) are environment-specific, like the JWK set above. No issuer discovery at
+#    startup: see KeycloakOidcLoginConfig.
 spring:
   security:
     oauth2:
@@ -9,3 +16,21 @@ spring:
           issuer-uri: http://localhost:8180/realms/account-demo
           jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/account-demo/protocol/openid-connect/certs}
           audiences: account-service
+      client:
+        registration:
+          keycloak:
+            provider: keycloak
+            client-id: account-service-web
+            # Required, no default: set KEYCLOAK_WEB_CLIENT_SECRET (Docker reads it from docker/.env).
+            client-secret: ${KEYCLOAK_WEB_CLIENT_SECRET}
+            client-authentication-method: client_secret_basic
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: openid,profile,email
+        provider:
+          keycloak:
+            authorization-uri: http://localhost:8180/realms/account-demo/protocol/openid-connect/auth
+            token-uri: ${KEYCLOAK_TOKEN_URI:http://localhost:8180/realms/account-demo/protocol/openid-connect/token}
+            jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/account-demo/protocol/openid-connect/certs}
+            user-info-uri: ${KEYCLOAK_USER_INFO_URI:http://localhost:8180/realms/account-demo/protocol/openid-connect/userinfo}
+            user-name-attribute: sub

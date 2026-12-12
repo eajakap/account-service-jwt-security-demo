@@ -1,6 +1,6 @@
 ---
 name: secure-code-review
-description: Use when reviewing Spring Boot, Spring Security, authentication, authorization, JWT, RSA key handling, or REST API changes.
+description: Use when reviewing Spring Boot, Spring Security, authentication, authorization, JWT, RSA key handling, Keycloak/OIDC login, or REST API changes.
 ---
 
 # Secure code review
@@ -22,8 +22,8 @@ limitation rather than performing them.
 1. Authentication bypass
 2. Authorization bypass
 3. JWT verification
-4. RSA key handling
-5. Secrets exposure
+4. Key handling and OAuth2/OIDC flow integrity
+5. Secrets exposure, including logging
 6. Input validation
 7. Error handling
 8. Functional correctness
@@ -45,22 +45,28 @@ Verify:
 - Missing/invalid authentication on protected endpoints returns 401.
 - Authenticated requests with insufficient authority return 403.
 - Servlet error redispatch does not accidentally expose protected resources or obscure intended error responses.
-- Tokens and credentials are not leaked through logs, errors, tests, or documentation; intentional login/token responses are the exception for returning access tokens.
+- Tokens and credentials are not leaked through logs, errors, tests, or documentation; intentional login/token responses are the exception for returning access tokens. Check what DEBUG/TRACE logging records, including redirect URLs that carry tokens (for example `id_token_hint`), not only explicit log statements.
 
 ## Application-specific checks
 
-- Account access requires both `SCOPE_accounts.read` and subject ownership; `ADMIN` must not bypass either.
-- RSA authority conversion retains scopes and unprefixed `USER` / `ADMIN` authorities.
-- Activating `rsa` disables HMAC configuration and passwordless local issuance, even alongside `local`.
-- Stateless RSA security, HMAC session defaults, CSRF choices, and login-response caching remain intentional.
+- Account access requires both `SCOPE_accounts.read` and ownership by the verified authentication name (`sub` in `local`/`rsa`, `customer_id` in `keycloak`, with no fallback); `ADMIN` must not bypass either.
+- Profile precedence is `keycloak` > `rsa` > `local`: activating `rsa` disables HMAC configuration and passwordless local issuance, and any combination with `keycloak` activates only Keycloak security.
+- RSA authority conversion retains scopes and unprefixed `USER` / `ADMIN` authorities; Keycloak maps `scope` and only the realm roles `USER` and `ADMIN`.
+- Keycloak access tokens are validated for signature, `exp`, the fixed issuer, the audience, and `customer_id`, with no fallback to another validator when JWKS is unavailable.
+- In `keycloak` mode two `SecurityFilterChain`s stay separate: the ordered-first OIDC browser-login chain (`/oauth2/**`, `/login/**`, `/profile`, `/logout`; session-based, CSRF enabled) and the stateless Bearer chain for `/api/**` and all other paths. A browser session never authenticates the API, and a Bearer token never authenticates `/profile`.
+- OIDC login uses Authorization Code with PKCE S256, `state`, and `nonce`; ID tokens are validated for signature, issuer, audience, timestamps, and nonce; issuer discovery is not used at startup.
+- `/profile` returns identity claims only, never ID, access, or refresh tokens; logout is a CSRF-protected POST that redirects through the OIDC end-session endpoint.
+- Stateless RSA and Keycloak API security, HMAC session defaults, CSRF choices, and login-response caching remain intentional.
 - Input validation, unknown resources, invalid credentials, and exception handling match the API contract.
 - Relevant negative-path and profile-isolation tests exist and exercise the security boundary rather than mocking it away.
 
-The fixed demo users, ephemeral RSA keys, passwordless local issuer, and lack of
-audience validation are documented limitations. Distinguish existing limitations
-from regressions in a change review. In a broader security review, report an
-existing limitation when it creates a concrete risk within the stated scope;
-documentation alone does not make an unsafe deployment acceptable.
+The fixed demo users, ephemeral RSA keys, passwordless local issuer, the
+absence of audience validation in the `local` and `rsa` profiles, and the local
+Keycloak setup (`start-dev`, plain HTTP, no back-channel logout) are documented
+limitations. Distinguish existing limitations from regressions in a change
+review. In a broader security review, report an existing limitation when it
+creates a concrete risk within the stated scope; documentation alone does not
+make an unsafe deployment acceptable.
 
 ## Finding format
 

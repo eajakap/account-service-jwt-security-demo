@@ -4,7 +4,7 @@
 
 This Java 17 / Spring Boot application demonstrates JWT authentication, scope-based authorization, role/authority checks, and account ownership checks. It is a local interview/demo application, not a production identity platform.
 
-In the `local` and `rsa` profiles, the application performs token issuance and resource-server duties in the same process. In the `keycloak` profile, a locally run Keycloak server is the external authorization server: it authenticates users and issues access tokens, and Account Service is only a resource server. The application never uses Spring Authorization Server. Spring Security's OAuth2 Resource Server support validates incoming bearer tokens; that dependency does not provide an OAuth2/OIDC authorization server.
+In the `local` and `rsa` profiles, the application performs token issuance and resource-server duties in the same process. In the `keycloak` profile, a locally run Keycloak server is the external authorization server: it authenticates users and issues all tokens, and Account Service issues none. Account Service is an OAuth2 resource server for the Bearer-token API and an OIDC client / relying party for browser login, in separate filter chains. The application never uses Spring Authorization Server. Spring Security's OAuth2 Resource Server support validates incoming bearer tokens; that dependency does not provide an OAuth2/OIDC authorization server.
 
 ```text
 HTTP Client
@@ -23,7 +23,7 @@ HTTP Client
                                               (sub in local/rsa, customer_id in keycloak)
 ```
 
-`AccountService` stores sample accounts in memory. There is no database, API gateway, or token-introspection call. Only the `keycloak` profile uses an external identity provider, and it contacts Keycloak only to fetch the public signing keys (JWKS).
+`AccountService` stores sample accounts in memory. There is no database, API gateway, or token-introspection call. Only the `keycloak` profile uses an external identity provider. As a resource server it contacts Keycloak only to fetch the public signing keys (JWKS). The same profile also makes Account Service an OpenID Connect client for browser login; see [OIDC browser login](#oidc-browser-login-oauth2-client).
 
 ## Profile selection
 
@@ -33,13 +33,13 @@ HTTP Client
 | `local` | `SecurityConfig`, HMAC validation | `TokenController` / `TokenService` |
 | `rsa` | `RsaSecurityConfig`, RSA validation | `RsaAuthController` / `RsaTokenService` |
 | `local,rsa` | RSA takes precedence | RSA login only |
-| `keycloak`, `local,keycloak`, `rsa,keycloak`, `local,rsa,keycloak` | `KeycloakSecurityConfig`, Keycloak JWKS validation | None in Account Service (Keycloak issues tokens) |
+| `keycloak`, `local,keycloak`, `rsa,keycloak`, `local,rsa,keycloak` | `KeycloakSecurityConfig`, Keycloak JWKS validation, plus `KeycloakOidcLoginConfig` for browser login | None in Account Service (Keycloak issues tokens) |
 
 Precedence is `keycloak` > `rsa` > `local`.
 
 | Component | `@Profile` |
 |---|---|
-| `KeycloakSecurityConfig` | `keycloak` |
+| `KeycloakSecurityConfig`, `KeycloakOidcLoginConfig`, `OidcProfileController` (`/profile`) | `keycloak` |
 | `SecurityConfig` (HMAC) | `!rsa & !keycloak` |
 | `RsaSecurityConfig`, `RsaAuthController`, `RsaTokenService` | `rsa & !keycloak` |
 | `TokenController`, `TokenService` | `local & !rsa & !keycloak` |
@@ -262,6 +262,76 @@ A token without a usable `customer_id` cannot identify an account owner for this
 
 The realm file includes Keycloak's built-in client scopes (`basic`, `roles`, `profile`, `email`, `web-origins`, `acr`) and sets them as realm defaults. During live verification, an import that listed only custom scopes suppressed the built-ins, and tokens lacked `sub`, `preferred_username`, and `realm_access`.
 
+## OIDC browser login (OAuth2 client)
+
+OAuth2 is about **delegated authorization**: an access token lets a client call an API. OpenID Connect adds **authentication** on top: an ID token tells a client who signed in. In the `keycloak` profile, Account Service plays both roles, in separate filter chains:
+
+| Role | Spring Security feature | Filter chain (order) | Paths | Keycloak client |
+|---|---|---|---|---|
+| OIDC client / relying party | `oauth2Login` (`spring-boot-starter-oauth2-client`) | `oidcLoginSecurityFilterChain` in `KeycloakOidcLoginConfig` (1) | `/oauth2/**`, `/login/**`, `/profile`, `/logout` | `account-service-web` |
+| OAuth2 resource server | `oauth2ResourceServer().jwt()` | `securityFilterChain` in `KeycloakSecurityConfig` (2) | Everything else, including `/api/**` | Tokens from `account-service-cli` |
+
+The browser chain has a `securityMatcher`, so the resource-server chain is unchanged and still handles every other request. The browser chain uses an HTTP session, which holds the authorization request (`state`, `nonce`, PKCE verifier) and then the authenticated `OidcUser`. It keeps Spring Security's default CSRF protection because it authenticates with a cookie. The API chain stays stateless with CSRF disabled. A browser session therefore never authenticates `/api/**`, and a Bearer token never authenticates `/profile`. The browser chain has no resource-server support, so `/profile` with only a Bearer token redirects to login.
+
+```mermaid
+sequenceDiagram
+    participant Browser
+    participant App as Account Service (OIDC chain)
+    participant KC as Keycloak (localhost:8180)
+
+    Browser->>App: GET /profile (no session)
+    App-->>Browser: 302 /oauth2/authorization/keycloak
+    Browser->>App: GET /oauth2/authorization/keycloak
+    App->>App: Save state, nonce, PKCE verifier in session
+    App-->>Browser: 302 KC /auth?response_type=code&client_id=account-service-web&scope=openid profile email&state&nonce&code_challenge(S256)
+    Browser->>KC: Sign in
+    KC-->>Browser: 302 /login/oauth2/code/keycloak?code&state
+    Browser->>App: GET /login/oauth2/code/keycloak?code&state
+    App->>App: Match state with the saved request
+    App->>KC: POST token endpoint (code, code_verifier, client_secret_basic) [back channel]
+    KC-->>App: ID token + access token (+ refresh token)
+    App->>KC: Fetch JWKS; GET userinfo [back channel]
+    App->>App: Verify ID token signature, iss, aud=account-service-web, exp/iat, nonce
+    App-->>Browser: 302 /profile (new session id)
+    Browser->>App: GET /profile (session cookie)
+    App-->>Browser: 200 {subject, preferredUsername, email, givenName, familyName}
+```
+
+### Configuration
+
+The registration uses the standard `spring.security.oauth2.client.registration.keycloak` and `provider.keycloak` properties in `application-keycloak.yml`: scopes `openid`, `profile`, and `email`, `client_secret_basic`, and redirect URI `{baseUrl}/login/oauth2/code/{registrationId}`. As with the resource server, **issuer discovery is not used**. Discovery would require Keycloak at startup, and inside Docker the fixed issuer points back at the container. Endpoints are therefore set explicitly:
+
+| Endpoint | Channel | Value |
+|---|---|---|
+| Authorization, end-session | Browser (front channel) | Fixed `http://localhost:8180/realms/account-demo/...` |
+| Token, JWKS, userinfo | Server (back channel) | `localhost:8180` by default; `keycloak:8080` in Docker via `KEYCLOAK_TOKEN_URI`, `KEYCLOAK_JWK_SET_URI`, `KEYCLOAK_USER_INFO_URI` |
+
+`KeycloakOidcLoginConfig` builds the `ClientRegistrationRepository` from those properties. It adds the two values discovery would otherwise supply:
+- the issuer, which is the same fixed value the resource server uses, so the ID token `iss` is validated;
+- the `end_session_endpoint` metadata, which enables RP-initiated logout.
+
+It also adds PKCE (S256) to the confidential client. The client secret comes only from `KEYCLOAK_WEB_CLIENT_SECRET` and has no default, so the `keycloak` profile fails at startup without it.
+
+### Keycloak client `account-service-web`
+
+| Setting | Value | Why |
+|---|---|---|
+| Client authentication | On (confidential), `client-secret` | A server-side app can keep a secret |
+| Secret | `${KEYCLOAK_WEB_CLIENT_SECRET}` placeholder in the realm file | Keycloak substitutes the environment variable at import. No secret is committed |
+| Standard flow | On; implicit, direct access (password), service accounts, device grant off | Authorization Code only |
+| PKCE | Required, `S256` | Defense in depth against code interception |
+| Redirect URI | Exactly `http://localhost:8080/login/oauth2/code/keycloak` | No wildcards |
+| Post-logout redirect URI | Exactly `http://localhost:8080/login` | Where Keycloak returns after logout |
+| Web origins | None | No browser JavaScript calls Keycloak (no CORS) |
+| Default scopes | `basic`, `profile`, `email`, `acr` | Identity claims only. No `account-service` scope, so its tokens lack `aud=account-service` and `customer_id` and are not usable on `/api/**` |
+| `fullScopeAllowed` | `false`, no role scope mappings | No realm roles in its tokens |
+
+The resource-server client `account-service-cli` is unchanged.
+
+### Logout
+
+`POST /logout` (CSRF token required; `GET /logout` shows Spring's confirmation form) invalidates the session. `OidcClientInitiatedLogoutSuccessHandler` then redirects to Keycloak's end-session endpoint with `id_token_hint` and `post_logout_redirect_uri=http://localhost:8080/login`. Keycloak ends its SSO session and redirects back. There is no back-channel logout: a Keycloak session ended elsewhere, such as in the admin console, does not end an existing Account Service session. Logout revokes no access token; the OIDC client's tokens stay in memory only and are never returned to the browser.
+
 ## JWT claims and authority mapping
 
 Both in-process issuers (`local` and `rsa`) produce 15-minute tokens by default. Keycloak claims are described in [Keycloak resource-server flow](#keycloak-resource-server-flow).
@@ -420,7 +490,7 @@ RSA mode disables CSRF for this header-based bearer API; it does not authenticat
 
 The HMAC configuration retains default session behavior and CSRF protection, except that `/api/auth/token` is excluded from CSRF checks. A preserved `JSESSIONID` cookie is not a substitute for sending the bearer token.
 
-Keycloak mode follows the RSA settings: stateless, CSRF disabled for the bearer API, and `DispatcherType.ERROR` permitted.
+Keycloak mode follows the RSA settings for its API chain: stateless, CSRF disabled for the bearer API, and `DispatcherType.ERROR` permitted. Its separate OIDC browser-login chain (`/oauth2/**`, `/login/**`, `/profile`, `/logout`) uses a session and keeps CSRF protection enabled. Errors from that chain are dispatched to `/error`, which the API chain permits.
 
 RSA mode permits `DispatcherType.ERROR` so error dispatches can render their original status without a second authentication failure. HMAC mode does not have that exemption: validation or request-body errors dispatched to `/error` can appear as **401** rather than the controller's original error status.
 
@@ -434,11 +504,12 @@ The `keycloak` profile demonstrates that delegation locally. Its Keycloak setup 
 - `start-dev` over plain HTTP, with a disposable dev-file database;
 - synthetic demo passwords in the realm file;
 - bootstrap admin credentials from a local `docker/.env`, copied from the committed placeholder-only `docker/keycloak.env.template`; `docker/.env` is never committed and is excluded by `.gitignore` and from the Docker build context by `docker/Dockerfile.dockerignore`;
-- no production hostname, reverse proxy, or TLS configuration.
+- no production hostname, reverse proxy, or TLS configuration;
+- Compose host ports bound to `127.0.0.1` only (`8080` for Account Service, `8180` for Keycloak), so neither service nor the Keycloak admin console is reachable from other machines.
 
 Access tokens remain valid until expiry (300 seconds) even after logout, because Account Service does not introspect tokens. Refresh tokens are the client's concern. Key rotation relies on JWKS refetching for unknown key IDs.
 
-Other necessary production changes include HTTPS, managed signing secrets/keys and rotation, persistent user/account storage, secure credential provisioning, login abuse controls, and an explicit token lifecycle policy. Current Spring Security DEBUG logging is for local diagnostics and should be reviewed before deployment.
+Other necessary production changes include HTTPS, managed signing secrets/keys and rotation, persistent user/account storage, secure credential provisioning, login abuse controls, and an explicit token lifecycle policy. Spring Security logs at DEBUG for local diagnostics. `org.springframework.security.web.DefaultRedirectStrategy` is held at INFO because, at DEBUG, it logs full redirect URLs and the OIDC logout redirect carries the ID token (`id_token_hint`); `KeycloakOidcLoginTests` verifies that login and logout write no token, authorization code, PKCE verifier, or client secret to the log. DEBUG output still includes signed-in users' identity claims (for example email), so production logging should be INFO or above.
 
 ## Verification and local usage
 
@@ -451,7 +522,8 @@ Keycloak-mode tests do not need Docker or a running Keycloak. `TestJwksServer` (
 - `KeycloakAuthenticationTests` covers ownership by `customer_id` (including `sub`/username mismatches and attempted request-parameter or header overrides), `customer_id`, audience, issuer, timestamp, and signature failures (401), missing scope and role mapping (403), and admin behavior.
 - `KeycloakJwksUnavailableTests` checks the no-fallback behavior when the JWKS is unreachable.
 - `KeycloakProfileIsolationTests` covers `keycloak`, `local,keycloak`, `rsa,keycloak`, and `local,rsa,keycloak`.
+- `KeycloakOidcLoginTests` runs the browser login end to end. `TestJwksServer` also stands in for Keycloak's token and userinfo endpoints, and the ID tokens it returns carry real RS256 signatures. The tests cover the redirect into the login flow and the authorization request (code, PKCE S256, `state`, `nonce`). They also cover the code exchange (`client_secret_basic` and a verifier matching the challenge) and the `/profile` response, which exposes only identity claims. On the failure side, they check that wrong nonce, issuer, audience, subject, expiry, signature, or state fails the login, and that a session never authenticates `/api/**`. They check that `/profile` ignores Bearer tokens, that logout requires CSRF, and that logout redirects to the end-session endpoint. Further negative paths cover missing ID-token claims, `azp` and multiple-audience rules, unsigned (`alg: none`) and HS256 ID tokens, a token response without an ID token, a userinfo subject different from the ID token subject, token-endpoint and authorization-server errors, callback replay, and session-ID rotation on login; each failure asserts the specific OAuth2 error code. `TestJwksServer` serves each configured token response to exactly one exchange and binds userinfo to the access token it issued, and the test class resets that state before every test. A log-capture test verifies that login and logout write no token, code, verifier, or secret to the application output. `RsaProfileIsolationTests` and `AccountServiceApplicationTests` confirm that no OIDC client exists outside `keycloak`.
 
-The realm import, PKCE login, and Docker networking were verified manually against a live Keycloak 26.8.2.
+The realm import, PKCE login, and Docker networking were verified manually against a live Keycloak 26.8.2. The OIDC browser login was also verified live against 26.8.2, with Account Service both on the host and in Docker: the realm import substituted the client secret, and login, `/profile`, the API rejecting the session, and RP-initiated logout back to `/login` all worked.
 
 See [README.md](../README.md) for IntelliJ profile setup, runnable HTTP Client requests, expected response codes, and Docker instructions.

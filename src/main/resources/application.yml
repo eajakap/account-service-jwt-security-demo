@@ -13,3 +13,6 @@ management:
 logging:
   level:
     org.springframework.security: DEBUG
+    # Never DEBUG: it logs full redirect URLs, and the OIDC logout redirect carries the ID token
+    # (id_token_hint). Tokens must not be logged.
+    org.springframework.security.web.DefaultRedirectStrategy: INFO

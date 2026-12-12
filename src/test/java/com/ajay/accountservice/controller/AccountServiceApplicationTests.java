@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -34,9 +35,11 @@ class AccountServiceApplicationTests {
     assertThat(context.getBeansOfType(TokenController.class)).isEmpty();
     assertThat(context.getBeansOfType(TokenService.class)).isEmpty();
     assertThat(context.getBeansOfType(RsaAuthController.class)).isEmpty();
+    assertThat(context.getBeansOfType(ClientRegistrationRepository.class)).isEmpty();
     mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
     mockMvc.perform(get("/api/accounts/10001")).andExpect(status().isUnauthorized());
     mockMvc.perform(post("/api/auth/token")).andExpect(status().isNotFound());
+    mockMvc.perform(get("/oauth2/authorization/keycloak")).andExpect(status().isUnauthorized());
   }
 
   @Test

@@ -5,7 +5,9 @@
 This is a Java 17 Spring Boot REST application secured with Spring Security
 and JWT bearer tokens. The `rsa` profile issues RSA-signed tokens, the `local`
 profile issues HMAC-signed demo tokens, and the `keycloak` profile validates
-RS256 access tokens issued by a locally run Keycloak server.
+RS256 access tokens issued by a locally run Keycloak server. The `keycloak`
+profile also provides OpenID Connect browser login (Spring Security
+`oauth2Login`) through the same Keycloak realm.
 
 Main capabilities:
 
@@ -14,6 +16,9 @@ Main capabilities:
 - Generate HMAC demo tokens through `POST /api/auth/token` in local mode
 - Validate JWT bearer tokens
 - Validate Keycloak-issued access tokens (Authorization Code + PKCE) in
+  `keycloak` mode
+- Sign users in through OIDC (Authorization Code + PKCE, confidential client
+  `account-service-web`) and expose their identity at `GET /profile` in
   `keycloak` mode
 - Protect REST endpoints
 - Enforce authority-based access control and account ownership
@@ -31,6 +36,7 @@ Account Service issues no tokens. It does not use Spring Authorization Server.
 - Spring Boot
 - Spring Security
 - Spring OAuth2 Resource Server
+- Spring OAuth2 Client (OIDC browser login, `keycloak` profile only)
 - Jakarta Bean Validation
 - JUnit 5
 - Mockito
@@ -108,7 +114,10 @@ The Keycloak realm file (`docker/keycloak/account-demo-realm.json`) may contain
 only clearly marked synthetic local-demo passwords. Keycloak admin credentials
 belong in `docker/.env`. The committed `docker/keycloak.env.template` contains
 placeholders only; developers copy it to `docker/.env` before starting the
-Keycloak environment. `docker/.env` holds the actual local bootstrap values,
+Keycloak environment. The OIDC client secret `KEYCLOAK_WEB_CLIENT_SECRET` also
+belongs only in `docker/.env` (or the local run environment); the realm file
+holds only the `${KEYCLOAK_WEB_CLIENT_SECRET}` import placeholder.
+`docker/.env` holds the actual local bootstrap values,
 must never be committed, and must stay excluded by `.gitignore` and from the
 Docker build context by `docker/Dockerfile.dockerignore`. The template stays in
 the repository but is not needed in the Account Service build context, so the
@@ -121,6 +130,14 @@ removes `sub`, `preferred_username`, and `realm_access` from tokens.
 ## Spring Security rules
 
 - Use `SecurityFilterChain` configuration.
+- In `keycloak` mode, keep the OIDC browser-login chain
+  (`KeycloakOidcLoginConfig`: `/oauth2/**`, `/login/**`, `/profile`, `/logout`,
+  ordered first, session-based, CSRF enabled) separate from the stateless
+  Bearer-token chain that handles `/api/**` and all other paths. A browser
+  session must never authenticate `/api/**`, and `/profile` must never return
+  ID, access, or refresh tokens. Do not use issuer discovery at startup; the
+  OIDC issuer is the same fixed Keycloak issuer, and only back-channel
+  endpoints (JWKS, token, userinfo) are environment-specific.
 - Keep RSA and Keycloak API security stateless. The existing HMAC
   configuration retains default session behavior; do not change it
   incidentally.
@@ -157,10 +174,11 @@ removes `sub`, `preferred_username`, and `realm_access` from tokens.
   and `ADMIN` from `realm_access.roles`. Ignore other realm roles, client
   roles, and the RSA-style `authorities` claim.
 - Preserve profile isolation with precedence `keycloak` > `rsa` > `local`. Any
-  combination including `keycloak` activates only Keycloak resource-server
-  security: no HMAC or RSA chain, decoder, encoder, user store, or
-  token-issuing controller. The passwordless local token issuer must never be
-  enabled alongside RSA or Keycloak.
+  combination including `keycloak` activates only Keycloak security (the
+  resource-server chain plus the OIDC browser-login chain): no HMAC or RSA
+  chain, decoder, encoder, user store, or token-issuing controller. The
+  passwordless local token issuer must never be enabled alongside RSA or
+  Keycloak.
 - Without `local`, `rsa`, or `keycloak`, HMAC validation remains available, but
   no token-issuing controller is registered.
 - If Keycloak's JWKS is unreachable, tokens must not be accepted; do not add a
@@ -213,7 +231,7 @@ Use focused tests during development:
 ```powershell
 mvn "-Dtest=TokenControllerTest,TokenControllerMvcTests" test
 mvn "-Dtest=RsaAuthenticationTests,RsaProfileIsolationTests" test
-mvn "-Dtest=KeycloakSecurityConfigTest,KeycloakAuthenticationTests,KeycloakJwksUnavailableTests,*ProfileIsolationTests" test
+mvn "-Dtest=KeycloakSecurityConfigTest,KeycloakAuthenticationTests,KeycloakJwksUnavailableTests,KeycloakOidcLoginTests,*ProfileIsolationTests" test
 ```
 
 For Docker configuration changes, also run (the Keycloak override requires
@@ -245,7 +263,9 @@ docker compose -f docker\compose.yaml up --build
 docker compose -f docker\compose.yaml down
 ```
 
-Keycloak mode (requires `docker\.env`; copy it from `docker\keycloak.env.template`):
+Keycloak mode (requires `docker\.env`, including `KEYCLOAK_WEB_CLIENT_SECRET`;
+copy it from `docker\keycloak.env.template`). A host run with the `keycloak`
+profile also needs `KEYCLOAK_WEB_CLIENT_SECRET` in its environment:
 
 ```powershell
 docker compose -f docker\compose.yaml -f docker\compose.keycloak.yaml up -d keycloak
@@ -278,6 +298,9 @@ role and skill files. Do not maintain a second Copilot-specific skill set.
 | `spring-developer` | Implement Spring Boot changes | `spring-development` |
 | `code-reviewer` | Read-only correctness and security review | `secure-code-review` |
 | `test-automation-engineer` | Add and run focused tests | `spring-test-automation` |
+| `security-engineer` | Read-only security, threat, and residual-risk assessment | `security-assessment` |
+| `deployment-engineer` | Read-only deployment readiness for a named environment | `deployment-readiness` |
+| `user-guide-writer` | Synchronize user, developer, and operator documentation; edits documentation only | `application-documentation` |
 
 Each shared role lives in `docs/agents\<agent-name>.md`, and each skill lives
 in `.claude/skills\<skill-name>\SKILL.md`. Use only the agent or skill relevant

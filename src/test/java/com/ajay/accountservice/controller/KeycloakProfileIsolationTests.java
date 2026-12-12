@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.List;
+import com.ajay.accountservice.config.KeycloakOidcLoginConfig;
 import com.ajay.accountservice.config.KeycloakSecurityConfig;
 import com.ajay.accountservice.config.RsaSecurityConfig;
 import com.ajay.accountservice.config.SecurityConfig;
@@ -35,9 +36,10 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * Any profile combination containing {@code keycloak} must activate only Keycloak
- * resource-server security: no HMAC/RSA chain, decoder, encoder, users, or token issuer.
- * Each concrete subclass below runs the same checks for one combination.
+ * Any profile combination containing {@code keycloak} must activate only Keycloak security: the
+ * Keycloak resource-server chain plus the Keycloak OIDC browser-login chain, and no HMAC/RSA
+ * chain, decoder, encoder, users, or token issuer. Each concrete subclass below runs the same
+ * checks for one combination.
  */
 @SpringBootTest(properties = "security.jwt.secret=" + KeycloakProfileIsolationTests.HMAC_TEST_KEY)
 @AutoConfigureMockMvc
@@ -50,6 +52,7 @@ abstract class KeycloakProfileIsolationTests {
   @DynamicPropertySource
   static void jwkSetUri(DynamicPropertyRegistry registry) {
     registry.add(TestJwksServer.JWK_SET_URI_PROPERTY, TestJwksServer.get()::jwkSetUri);
+    registry.add(TestJwksServer.OIDC_CLIENT_SECRET_PROPERTY, () -> TestJwksServer.SYNTHETIC_OIDC_CLIENT_SECRET);
   }
 
   @Test
@@ -57,7 +60,9 @@ abstract class KeycloakProfileIsolationTests {
     assertThat(context.getBeansOfType(KeycloakSecurityConfig.class)).hasSize(1);
     assertThat(context.getBeansOfType(SecurityConfig.class)).isEmpty();
     assertThat(context.getBeansOfType(RsaSecurityConfig.class)).isEmpty();
-    assertThat(context.getBeansOfType(SecurityFilterChain.class)).hasSize(1);
+    assertThat(context.getBeansOfType(KeycloakOidcLoginConfig.class)).hasSize(1);
+    assertThat(context.getBeansOfType(SecurityFilterChain.class))
+        .containsOnlyKeys("securityFilterChain", "oidcLoginSecurityFilterChain");
     assertThat(context.getBeansOfType(JwtDecoder.class)).hasSize(1);
     assertThat(context.getBeansOfType(JwtEncoder.class)).isEmpty();
     assertThat(context.getBeansOfType(TokenController.class)).isEmpty();
