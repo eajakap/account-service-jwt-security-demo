@@ -11,8 +11,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.List;
+import com.ajay.accountservice.config.KeycloakOidcLoginConfig;
+import com.ajay.accountservice.config.KeycloakSecurityConfig;
 import com.ajay.accountservice.config.RsaSecurityConfig;
+import com.ajay.accountservice.config.SecurityConfig;
 import com.ajay.accountservice.utils.SignedTokenTestSupport;
+import com.ajay.accountservice.service.RsaTokenService;
 import com.ajay.accountservice.service.TokenService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -32,6 +36,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -44,6 +49,17 @@ class RsaAuthenticationTests {
   @Autowired private JwtDecoder jwtDecoder;
   @Autowired private JwtEncoder jwtEncoder;
   @Autowired private Converter<Jwt, AbstractAuthenticationToken> jwtAuthenticationConverter;
+  @Autowired private ApplicationContext context;
+
+  @Test
+  void rsaProfileRegistersOnlyRsaSecurityBeans() {
+    RsaProfileIsolationAssertions.assertOnlyRsaSecurityBeans(context);
+  }
+
+  @Test
+  void rsaLoginIsTheOnlyTokenIssuancePath() throws Exception {
+    RsaProfileIsolationAssertions.assertRsaLoginIsTheOnlyTokenIssuancePath(mockMvc, objectMapper);
+  }
 
   @Test
   void publicEndpointDoesNotRequireAuthentication() throws Exception {
@@ -266,14 +282,11 @@ class RsaProfileIsolationTests {
   @Autowired private ApplicationContext context;
   @Autowired private MockMvc mockMvc;
   @Autowired private JwtEncoder jwtEncoder;
+  @Autowired private ObjectMapper objectMapper;
 
   @Test
   void rsaTakesPrecedenceOverLocalTokenIssuance() {
-    assertThat(context.getBeansOfType(JwtEncoder.class)).hasSize(1);
-    assertThat(context.getBeansOfType(JwtDecoder.class)).hasSize(1);
-    assertThat(context.getBeansOfType(TokenController.class)).isEmpty();
-    assertThat(context.getBeansOfType(TokenService.class)).isEmpty();
-    assertThat(context.getBeansOfType(ClientRegistrationRepository.class)).isEmpty();
+    RsaProfileIsolationAssertions.assertOnlyRsaSecurityBeans(context);
   }
 
   @Test
@@ -284,13 +297,8 @@ class RsaProfileIsolationTests {
 
   @Test
   void localTokenEndpointCannotIssueTokensWhenRsaIsActive() throws Exception {
-    mockMvc.perform(post("/api/auth/token").contentType(MediaType.APPLICATION_JSON)
-            .content("{\"username\":\"ajay\"}"))
-        .andExpect(status().isUnauthorized());
     mockMvc.perform(get("/api/public")).andExpect(status().isOk());
-    mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-            .content("{\"username\":\"ajay\",\"password\":\"password123\"}"))
-        .andExpect(status().isOk());
+    RsaProfileIsolationAssertions.assertRsaLoginIsTheOnlyTokenIssuancePath(mockMvc, objectMapper);
   }
 
   @Test
@@ -361,5 +369,57 @@ class RsaProfileIsolationTests {
         .andExpect(status().isOk());
     mockMvc.perform(get("/api/accounts").header("Authorization", "Bearer " + unscoped))
         .andExpect(status().isForbidden());
+  }
+}
+
+/**
+ * Isolation checks shared by every profile combination in which RSA mode wins ({@code rsa} and
+ * {@code local,rsa}): only RSA issuance and validation beans exist, and {@code /auth/login} is the
+ * only token-issuance path.
+ */
+final class RsaProfileIsolationAssertions {
+  private RsaProfileIsolationAssertions() {
+  }
+
+  static void assertOnlyRsaSecurityBeans(ApplicationContext context) {
+    assertThat(context.getBeansOfType(RsaSecurityConfig.class)).hasSize(1);
+    assertThat(context.getBeansOfType(RsaAuthController.class)).hasSize(1);
+    assertThat(context.getBeansOfType(RsaTokenService.class)).hasSize(1);
+    assertThat(context.getBeansOfType(RsaDemoController.class)).hasSize(1);
+    assertThat(context.getBeansOfType(SecurityFilterChain.class)).containsOnlyKeys("securityFilterChain");
+    assertThat(context.getBeansOfType(JwtEncoder.class)).hasSize(1);
+    assertThat(context.getBeansOfType(JwtDecoder.class)).hasSize(1);
+    assertThat(context.getBeansOfType(SecurityConfig.class)).isEmpty();
+    assertThat(context.getBeansOfType(TokenController.class)).isEmpty();
+    assertThat(context.getBeansOfType(TokenService.class)).isEmpty();
+    assertThat(context.getBeansOfType(KeycloakSecurityConfig.class)).isEmpty();
+    assertThat(context.getBeansOfType(KeycloakOidcLoginConfig.class)).isEmpty();
+    assertThat(context.getBeansOfType(OidcProfileController.class)).isEmpty();
+    assertThat(context.getBeansOfType(ClientRegistrationRepository.class)).isEmpty();
+  }
+
+  static void assertRsaLoginIsTheOnlyTokenIssuancePath(MockMvc mockMvc, ObjectMapper objectMapper)
+      throws Exception {
+    String localTokenRequest = "{\"username\":\"ajay\"}";
+    mockMvc.perform(post("/api/auth/token").contentType(MediaType.APPLICATION_JSON)
+            .content(localTokenRequest))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.accessToken").doesNotExist());
+
+    var login = mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"username\":\"ajay\",\"password\":\"password123\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.tokenType").value("Bearer"))
+        .andReturn();
+    String rsaToken = objectMapper.readTree(login.getResponse().getContentAsString())
+        .get("accessToken").asText();
+    assertThat(rsaToken).isNotBlank();
+
+    mockMvc.perform(get("/api/accounts/10001").header("Authorization", "Bearer " + rsaToken))
+        .andExpect(status().isOk());
+    mockMvc.perform(post("/api/auth/token").header("Authorization", "Bearer " + rsaToken)
+            .contentType(MediaType.APPLICATION_JSON).content(localTokenRequest))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.accessToken").doesNotExist());
   }
 }

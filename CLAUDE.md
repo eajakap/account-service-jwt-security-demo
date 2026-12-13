@@ -1,6 +1,11 @@
-# Spring Account Service JWT Demo Project
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project overview
+
+Spring Account Service JWT demo project.
+
 
 This is a Java 17 Spring Boot REST application secured with Spring Security
 and JWT bearer tokens. The `rsa` profile issues RSA-signed tokens, the `local`
@@ -33,7 +38,7 @@ Account Service issues no tokens. It does not use Spring Authorization Server.
 
 - Java 17
 - Maven
-- Spring Boot
+- Spring Boot 3.2.9 (`spring-boot-starter-parent`)
 - Spring Security
 - Spring OAuth2 Resource Server
 - Spring OAuth2 Client (OIDC browser login, `keycloak` profile only)
@@ -41,8 +46,8 @@ Account Service issues no tokens. It does not use Spring Authorization Server.
 - JUnit 5
 - Mockito
 - Spring MockMvc
-- JaCoCo for coverage when explicitly configured; do not assume coverage
-  reports or thresholds exist without checking `pom.xml`
+- JaCoCo 0.8.12 (`prepare-agent` plus `report` in the `verify` phase, no
+  coverage thresholds): `mvn clean verify` writes `target/site/jacoco/`
 
 ## Architecture
 
@@ -66,6 +71,28 @@ live under the model package.
 Preserve the base package `com.ajay.accountservice`. Docker assets belong in
 `docker`, and design documentation belongs in `docs`.
 
+### Profile-to-bean map
+
+Profile isolation is implemented with `@Profile` expressions on each class:
+
+| Profile expression | Beans |
+|---|---|
+| `keycloak` | `KeycloakOidcLoginConfig` (`@Order(1)`), `KeycloakSecurityConfig` (`@Order(2)`), `OidcProfileController` |
+| `rsa & !keycloak` | `RsaSecurityConfig`, `RsaAuthController`, `RsaTokenService` |
+| `!rsa & !keycloak` | `SecurityConfig` (HMAC validation) |
+| `local & !rsa & !keycloak` | `TokenController`, `TokenService`; within `SecurityConfig`, the `local`-only `JwtEncoder` bean |
+| `rsa \| keycloak` | `RsaDemoController` |
+
+New profile-specific beans must use expressions that keep the precedence
+`keycloak` > `rsa` > `local`.
+
+### Docker build notes
+
+- `docker/Dockerfile` copies the hardcoded `target/account-service-0.0.1-SNAPSHOT.jar`;
+  changing `<version>` in `pom.xml` requires updating the Dockerfile too.
+- The image build runs `mvn -q clean package`, so the full test suite runs
+  inside `docker compose ... up --build`.
+
 Read `README.md` for setup and HTTP Client examples, and `docs/DESIGN.md` for
 architecture and Mermaid sequence diagrams.
 
@@ -80,14 +107,12 @@ architecture and Mermaid sequence diagrams.
 7. Validate external input with Jakarta Bean Validation.
 8. Do not expose persistence entities directly from controllers. The existing
    immutable `Account` record is the current API model.
-9. Do not log passwords, tokens, private keys, or credentials.
-10. Do not commit generated RSA private keys, secrets, or access tokens.
-11. Never disable security simply to make a test pass.
-12. Use meaningful class, method, and variable names.
-13. Remove unused imports and dead code introduced by the change.
-14. Avoid adding dependencies when the existing stack can provide the feature.
-15. Preserve existing user changes and update directly affected documentation.
-16. Keep the Docker build context rooted at the project directory.
+9. Never disable security simply to make a test pass.
+10. Use meaningful class, method, and variable names.
+11. Remove unused imports and dead code introduced by the change.
+12. Avoid adding dependencies when the existing stack can provide the feature.
+13. Preserve existing user changes and update directly affected documentation.
+14. Keep the Docker build context rooted at the project directory.
 
 ## Sensitive information
 
@@ -97,7 +122,7 @@ examples, documentation, agent/skill files, or test output:
 - JWT access tokens
 - Passwords
 - API keys
-- RSA private keys
+- RSA private keys, including generated ones
 - Database credentials
 - Production URLs containing credentials
 
@@ -231,7 +256,13 @@ Use focused tests during development:
 ```powershell
 mvn "-Dtest=TokenControllerTest,TokenControllerMvcTests" test
 mvn "-Dtest=RsaAuthenticationTests,RsaProfileIsolationTests" test
-mvn "-Dtest=KeycloakSecurityConfigTest,KeycloakAuthenticationTests,KeycloakJwksUnavailableTests,KeycloakOidcLoginTests,*ProfileIsolationTests" test
+mvn "-Dtest=KeycloakSecurityConfigTest,KeycloakAuthenticationTests,KeycloakJwksUnavailableTests,KeycloakOidcLoginTests,*KeycloakProfileIsolationTests" test
+```
+
+Run a single test method:
+
+```powershell
+mvn "-Dtest=KeycloakAuthenticationTests#customerIdOwnsAccountsSortedByAccountId" test
 ```
 
 For Docker configuration changes, also run (the Keycloak override requires
